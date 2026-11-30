@@ -122,13 +122,15 @@ export function menuLines(
     selected: (s) => s,
     dim: (s) => s,
   },
+  /** Cuántas opciones se ven a la vez; el resto se recorre con las flechas. */
+  max = MAX_VISIBLE,
 ): string[] {
   const { items } = state;
   const clip = (s: string) => (s.length > width ? `${s.slice(0, Math.max(0, width - 1))}…` : s);
   const lines = state.hint ? [(style.hint ?? style.dim)(clip(`  ${state.hint}`))] : [];
   if (items.length === 0) return lines;
-  const start = Math.min(Math.max(0, selected - MAX_VISIBLE + 1), Math.max(0, items.length - MAX_VISIBLE));
-  const visible = items.slice(start, start + MAX_VISIBLE);
+  const start = Math.min(Math.max(0, selected - max + 1), Math.max(0, items.length - max));
+  const visible = items.slice(start, start + max);
   const labelWidth = Math.max(...items.map((c) => c.label.length));
   // Los valores van sangrados bajo la firma, para que se lea que son argumentos de ese comando.
   const indent = state.hint ? "    " : "  ";

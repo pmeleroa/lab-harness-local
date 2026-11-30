@@ -139,7 +139,9 @@ function PromptInput({ commands, theme: t, status, onSubmit, onInterrupt, onExit
   const history = useRef(new PromptHistory());
   const lastCtrlC = useRef(0);
   const menuKey = useRef("");
-  const { columns } = useWindowSize();
+  const { columns, rows } = useWindowSize();
+  // El menú usa la altura que haya, sin pasar de 16 opciones: con la terminal alta, el menú de / cabe entero.
+  const menuMax = Math.max(4, Math.min(16, rows - 16));
 
   const menu = dismissedFor === line.value ? null : suggest(line.value, commands);
   const key = menu ? `${menu.hint}|${menu.items.map((i) => i.label).join()}` : "";
@@ -207,11 +209,14 @@ function PromptInput({ commands, theme: t, status, onSubmit, onInterrupt, onExit
         </Text>
       </Box>
       {menu
-        ? menuLines(menu, selected, width, { selected: t.selected, dim: t.muted, hint: t.accent }).map((l, i) => <Text key={i}>{l}</Text>)
+        ? menuLines(menu, selected, width, { selected: t.selected, dim: t.muted, hint: t.accent }, menuMax).map((l, i) => <Text key={i}>{l}</Text>)
         : null}
       <Box justifyContent="space-between" paddingX={1}>
         <Text wrap="truncate-end">{status()}</Text>
-        <Text dimColor>{busy ? "Esc/Ctrl+C interrumpe" : "Ctrl+C dos veces sale"}</Text>
+        {/* La pista no se encoge: si no cabe todo, se recorta la línea de estado, nunca salta de línea. */}
+        <Box flexShrink={0} marginLeft={1}>
+          <Text dimColor>{busy ? "Esc/Ctrl+C interrumpe" : "Ctrl+C dos veces sale"}</Text>
+        </Box>
       </Box>
     </Box>
   );
