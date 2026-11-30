@@ -50,7 +50,7 @@ export function formatSessions(
   });
   out.push("");
   const more = list.length - rows.length;
-  out.push(t.muted(`${list.length} sesiones${more > 0 ? ` · se muestran las ${rows.length} más recientes` : ""} · /resume <id> para continuar una`));
+  out.push(t.muted(`${list.length} ${list.length === 1 ? "sesión" : "sesiones"}${more > 0 ? ` · se muestran las ${rows.length} más recientes` : ""} · /resume <id> para continuar una`));
   return `${out.join("\n")}\n`;
 }
 
