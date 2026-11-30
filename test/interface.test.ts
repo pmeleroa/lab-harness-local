@@ -136,3 +136,26 @@ describe("lo que la parte 8 dejó para la interfaz", () => {
     expect(lines.join("")).toContain(`/resume ${previous.slice(0, 8)}`);
   });
 });
+
+describe("lo que no llega a ejecutarse, en la TUI", () => {
+  const call = { type: "tool_use" as const, id: "c1", name: "Bash", input: { command: 'git commit -m "x"' } };
+  const history = (m: TuiModel) => m.getSnapshot().history.map((x) => x.text).join("\n");
+
+  it("una llamada que bloquea un hook sale con su cabecera y el motivo entero", () => {
+    const m = new TuiModel({ theme: plain });
+    const message = "Blocked by PreToolUse hook (node check.mjs): Commit bloqueado por la convención del proyecto: «x» no empieza por un tipo válido.\n";
+    m.onEvent({ t: "hook_blocked", call, message });
+    expect(history(m)).toContain('git commit -m "x"');
+    expect(history(m)).toContain("✗ bloqueado por un hook: Blocked by PreToolUse hook (node check.mjs): Commit bloqueado por la convención del proyecto: «x» no empieza por un tipo válido.");
+  });
+
+  it("una denegación de una regla, del modo o sin nadie que conteste sale con su motivo; la del usuario no se repite", () => {
+    const m = new TuiModel({ theme: plain });
+    m.onEvent({ t: "permission_decision", call, decision: "deny", source: "policy", reason: "denied by rule Bash(git commit *): git commit" });
+    m.onEvent({ t: "permission_decision", call: { ...call, id: "c2" }, decision: "deny", source: "unattended", reason: "run: git commit" });
+    m.onEvent({ t: "permission_decision", call: { ...call, id: "c3" }, decision: "deny", source: "user", reason: "run: git commit" });
+    expect(history(m)).toContain("✗ denegado: denied by rule Bash(git commit *): git commit");
+    expect(history(m)).toContain("✗ denegado: run: git commit");
+    expect(history(m).match(/✗ denegado/g)).toHaveLength(2);
+  });
+});

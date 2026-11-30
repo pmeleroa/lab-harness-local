@@ -64,7 +64,9 @@ export function subagentEventLine(e: AgentEvent & { agent: AgentRef }, t: Theme)
     case "tool_end":
       return e.result.is_error ? `${tag} ${t.error(`✗ ${firstLine(e.result.content)}`)}` : null;
     case "permission_decision":
-      return e.decision === "deny" && e.source === "policy" ? `${tag} ${t.error("✗ denegado:")} ${t.tool(e.call.name)}` : null;
+      return e.decision === "deny" && e.source !== "user" ? `${tag} ${t.error("✗ denegado:")} ${t.tool(e.call.name)} ${t.muted(firstLine(e.reason))}` : null;
+    case "hook_blocked":
+      return `${tag} ${t.error("✗ bloqueado por un hook:")} ${t.tool(e.call.name)} ${t.muted(firstLine(e.message))}`;
     case "warning":
       return `${tag} ${t.warn(`! ${e.message}`)}`;
     case "context":
@@ -91,8 +93,12 @@ export function contextLine(e: Extract<AgentEvent, { t: "context" }>, t: Theme):
   return `${t.accent("⟲")} ${t.muted(`${what} · ${compact(e.before)} → ${compact(e.after)} tokens`)}`;
 }
 
-export function policyDenyLine(call: ToolUseBlock, t: Theme): string {
-  return `${t.muted("  ⎿ ")}${t.error("✗ denegado:")} ${t.tool(call.name)}`;
+/**
+ * Una llamada que no llegó a ejecutarse: la denegó una regla, el modo o nadie pudo contestar, o la bloqueó un hook.
+ * Su cabecera y, debajo, por qué, que es lo que recibe el modelo.
+ */
+export function blockedCallLines(call: ToolUseBlock, why: string, t: Theme): string {
+  return [toolHeader(call, t), `${t.muted("  ⎿ ")}${t.error(`✗ ${why}`)}`].filter((x): x is string => !!x).join("\n");
 }
 
 /** El argumento principal de una tool, coloreado según lo que es: comando, ruta o JSON. */
@@ -117,6 +123,9 @@ function patternArg(o: Record<string, unknown>): string | undefined {
   if (typeof o.pattern !== "string") return undefined;
   return typeof o.path === "string" ? `${o.pattern} in ${o.path}` : o.pattern;
 }
+
+/** La primera línea con texto, entera: el motivo de un hook o del motor es lo que lee el modelo. */
+export const reasonLine = (s: string): string => (s.split("\n").find((x) => x.trim()) ?? "").trim();
 
 export function firstLine(s: string): string {
   const l = s.split("\n").find((x) => x.trim()) ?? "";

@@ -4,7 +4,8 @@ import type { SelectRequest } from "../repl/commands.js";
 import { MarkdownStream } from "../ui/markdown.js";
 import {
   contextLine,
-  policyDenyLine,
+  blockedCallLines,
+  reasonLine,
   subagentEndLine,
   subagentEventLine,
   backgroundSubagentLine,
@@ -267,7 +268,11 @@ export class TuiModel {
           break;
         }
         case "permission_decision":
-          if (e.decision === "deny" && e.source === "policy") add.push(policyDenyLine(e.call, t));
+          // La pregunta contestada ya está en el historial; una regla, el modo o nadie que conteste, no.
+          if (e.decision === "deny" && e.source !== "user") add.push(`\n${blockedCallLines(e.call, `denegado: ${reasonLine(e.reason)}`, t)}`);
+          break;
+        case "hook_blocked":
+          add.push(`\n${blockedCallLines(e.call, `bloqueado por un hook: ${reasonLine(e.message)}`, t)}`);
           break;
         case "warning":
           add.push(t.warn(`! ${e.message}`));
