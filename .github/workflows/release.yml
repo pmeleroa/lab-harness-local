@@ -1,0 +1,88 @@
+name: Release
+
+# Se dispara al mergear un PR release/vX.Y.Z (abierto por release-pr.yml):
+# crea el tag, compila los binarios con bun y publica la release en GitHub.
+on:
+  pull_request:
+    types: [closed]
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    # Solo PRs abiertos por release-pr.yml: mergeados, desde una rama del propio repo (no de un fork).
+    if: >-
+      github.event.pull_request.merged &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.event.pull_request.head.ref, 'release/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          fetch-depth: 0
+
+      - name: Versión
+        id: version
+        env:
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+        run: |
+          TAG="${BRANCH#release/}"
+          PKG="v$(jq -r .version package.json)"
+          if [ "$TAG" != "$PKG" ]; then
+            echo "::error::La rama dice $TAG pero package.json dice $PKG."
+            exit 1
+          fi
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            echo "::error::El tag $TAG ya existe."
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+
+      - run: sudo apt-get update && sudo apt-get install -y ripgrep
+      - run: npm ci --ignore-scripts
+      - name: Typecheck y tests
+        run: |
+          npm run typecheck
+          npm test
+
+      - name: Compilar binarios
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          # bun compila en cruzado: todos los targets salen desde este runner.
+          mkdir -p out
+          for target in linux-x64 linux-arm64 darwin-x64 darwin-arm64 windows-x64; do
+            ext=""; [[ $target == windows-* ]] && ext=".exe"
+            bun scripts/build-binary.ts --target "bun-$target" \
+              --outfile "out/harness-$TAG-$target$ext"
+          done
+          ./out/harness-$TAG-linux-x64 --help >/dev/null
+          test "$(./out/harness-$TAG-linux-x64 --version)" = "harness ${TAG#v}"
+          (cd out && sha256sum harness-* > SHA256SUMS.txt)
+
+      - name: Publicar release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          printf '%s\n' "$BODY" > notes.md
+          gh release create "$TAG" \
+            --target "${{ github.event.pull_request.merge_commit_sha }}" \
+            --title "harness $TAG" \
+            --notes-file notes.md \
+            out/*
+          git push origin --delete "release/$TAG" || true

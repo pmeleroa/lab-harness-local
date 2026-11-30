@@ -1,5 +1,6 @@
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import type { CallToolResult, ReadResourceResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
+import type { ToolSpec } from "../providers/canonical.js";
 import type { McpManager, McpTool } from "../mcp/manager.js";
 import { type Tool, defineTool } from "./types.js";
 
@@ -22,7 +23,7 @@ export function mcpServerOf(toolName: string): string {
  */
 export function createMcpTools(mcp: McpManager, warnings: string[]): Tool[] {
   const out = new Map<string, Tool>();
-  for (const t of mcp.tools()) {
+  for (const t of mcp.offeredTools()) {
     const name = mcpToolName(t.server, t.name);
     if (out.has(name)) {
       warnings.push(`MCP tool "${t.name}" from "${t.server}" ignored: its name collides with another tool (${name}).`);
@@ -30,7 +31,61 @@ export function createMcpTools(mcp: McpManager, warnings: string[]): Tool[] {
     }
     out.set(name, createMcpTool(mcp, t, name));
   }
+  // Resources: dos tools genéricas, solo si algún servidor conectado los ofrece.
+  if (mcp.servers().some((s) => s.status === "connected" && s.resources)) out.set(LIST_RESOURCES, listResourcesTool(mcp)).set(READ_RESOURCE, readResourceTool(mcp));
   return [...out.values()];
+}
+
+export const LIST_RESOURCES = "ListMcpResources";
+export const READ_RESOURCE = "ReadMcpResource";
+/** Las tools que pone MCP en el registro (para quitarlas al cambiar la lista). */
+export const isMcpToolName = (n: string) => n.startsWith("mcp__") || n === LIST_RESOURCES || n === READ_RESOURCE;
+
+function listResourcesTool(mcp: McpManager): Tool {
+  return defineTool({
+    name: LIST_RESOURCES,
+    description:
+      "List the resources (files, records, documents...) that the connected MCP servers expose, with their URI. Pass `server` to list only one server's. Read one with ReadMcpResource.",
+    schema: z.object({ server: z.string().optional().describe("MCP server name; all servers if omitted") }),
+    readOnly: true,
+    permissionTarget: (i) => ({ kind: "mcpResource", ...(i.server ? { server: i.server } : {}) }),
+    async run(input, ctx) {
+      try {
+        const rs = await mcp.listResources(input.server, ctx.signal);
+        if (!rs.length) return { content: "No resources." };
+        return {
+          content: rs
+            .map((r) => `${r.server}  ${r.uri}${r.name && r.name !== r.uri ? `  "${r.name}"` : ""}${r.mimeType ? `  (${r.mimeType})` : ""}${r.description ? ` - ${r.description.split("\n")[0]}` : ""}`)
+            .join("\n"),
+        };
+      } catch (e) {
+        return { content: `MCP error: ${e instanceof Error ? e.message : String(e)}`, isError: true };
+      }
+    },
+  });
+}
+
+function readResourceTool(mcp: McpManager): Tool {
+  return defineTool({
+    name: READ_RESOURCE,
+    description: "Read an MCP resource by server name and URI (as listed by ListMcpResources).",
+    schema: z.object({ server: z.string().describe("MCP server name"), uri: z.string().describe("Resource URI") }),
+    readOnly: true,
+    permissionTarget: (i) => ({ kind: "mcpResource", server: i.server }),
+    async run(input, ctx) {
+      try {
+        return { content: resourceText(await mcp.readResource(input.server, input.uri, ctx.signal)) };
+      } catch (e) {
+        if (ctx.signal.aborted) return { content: "Interrupted by user.", isError: true };
+        return { content: `MCP error (${input.server}): ${e instanceof Error ? e.message : String(e)}`, isError: true };
+      }
+    },
+  });
+}
+
+export function resourceText(r: ReadResourceResult): string {
+  const parts = r.contents.map((c) => ("text" in c && typeof c.text === "string" ? c.text : `[${c.uri}${c.mimeType ? ` (${c.mimeType})` : ""}, binary: not shown]`));
+  return parts.join("\n") || "(empty resource)";
 }
 
 function createMcpTool(mcp: McpManager, t: McpTool, name: string): Tool {
@@ -83,4 +138,22 @@ export function mcpResultText(r: CallToolResult): string {
 function sizeOf(base64: string): string {
   const bytes = Math.floor((base64.length * 3) / 4);
   return bytes < 1024 ? `${bytes} B` : `${Math.round(bytes / 1024)} KB`;
+}
+
+/**
+ * Replay: las tools MCP tal como las vio el modelo (grabadas en el `meta`), para que la petición tenga el mismo
+ * tamaño y la compaction se decida igual. No se ejecutan: el replay devuelve los resultados grabados.
+ */
+export function replayMcpTools(specs: ToolSpec[]): Tool[] {
+  return specs.map((s) =>
+    defineTool({
+      name: s.name,
+      description: s.description,
+      schema: z.record(z.string(), z.unknown()),
+      jsonSchema: s.inputSchema,
+      readOnly: false,
+      permissionTarget: () => ({ kind: "mcp", server: mcpServerOf(s.name) }),
+      run: async () => ({ content: "MCP tools are not executed in replay.", isError: true }),
+    }),
+  );
 }

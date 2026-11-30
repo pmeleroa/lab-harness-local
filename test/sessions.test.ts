@@ -7,7 +7,7 @@ import type { AgentEvent } from "../src/core/events.js";
 import type { Approver } from "../src/core/loop.js";
 import { type Harness, type HarnessOptions, createHarness } from "../src/index.js";
 import { BashParser } from "../src/policy/bash-parser.js";
-import { PolicyEngine, SESSIONS_DENY_REASON, SESSIONS_RULE, emptyRules } from "../src/policy/engine.js";
+import { HARNESS_HOME_DENY_REASON, HARNESS_HOME_RULE, PolicyEngine, emptyRules } from "../src/policy/engine.js";
 import { bwrapSandbox, defaultHiddenPaths } from "../src/policy/sandbox/index.js";
 import type { CanonicalRequest, Message, ToolUseBlock } from "../src/providers/canonical.js";
 import {
@@ -303,10 +303,11 @@ describe("retomar: --continue, --resume y --fork-session", () => {
     const never: Approver = (req) => (asked.push(req.call.id), new Promise(() => {}));
     const cut = await start(once(use("r1", "Read", { file_path: "a.txt" }), use("r2", "Read", { file_path: outside })), { workspace: ws, approver: never });
     void cut.h.agent.run("lee a.txt y el de fuera");
-    await vi_waitFor(() => asked.length === 1);
     const file = fileOf(cut.h);
-    const results = records(file).flatMap((r) => (r.type === "message" ? r.message.content.filter((b) => b.type === "tool_result") : []));
-    expect(results.map((b) => (b as { tool_use_id: string }).tool_use_id)).toEqual(["r1"]);
+    const results = () => records(file).flatMap((r) => (r.type === "message" ? r.message.content.filter((b) => b.type === "tool_result") : []));
+    // La pregunta puede llegar antes de que la otra lectura acabe: se espera a las dos cosas.
+    await vi_waitFor(() => asked.length === 1 && results().length > 0);
+    expect(results().map((b) => (b as { tool_use_id: string }).tool_use_id)).toEqual(["r1"]);
 
     const { h, provider } = await start(answer("retomo"), { workspace: ws, continueLatest: true });
     await h.agent.run("sigue");
@@ -329,7 +330,7 @@ describe("retomar: --continue, --resume y --fork-session", () => {
     await first.h.agent.run("lee, toca y edita");
     expect(readFileSync(path.join(ws, "a.txt"), "utf8")).toBe("dos\n");
 
-    // Segunda invocación, sin terminal: lo que pregunte se deniega.
+    // Segunda invocación, sin terminal: lo que pregunte se deniega, y no lo decide el usuario.
     const { h } = await start(
       once(use("t2", "Bash", { command: "touch otra" }), use("e2", "Edit", { file_path: "a.txt", old_string: "dos", new_string: "tres" })),
       { workspace: ws, continueLatest: true },
@@ -340,9 +341,10 @@ describe("retomar: --continue, --resume y --fork-session", () => {
     const byId = (id: string) => rs.find((r) => r.type === "approval" && r.toolUseId === id);
     expect(byId("t1")).toMatchObject({ origin: "user", answer: "always", rule: "Bash(touch *)" });
     // El «siempre» era de la sesión de la primera invocación: vuelve a preguntar.
-    expect(byId("t2")).toMatchObject({ decision: "deny", origin: "user", answer: "no", reason: "run: touch otra" });
+    expect(byId("t2")).toMatchObject({ decision: "deny", origin: "unattended", reason: "run: touch otra" });
+    expect(byId("t2")).not.toHaveProperty("answer");
     // El modo era acceptEdits: ahora escribir pregunta. Y aunque se permitiera, lo leído no se restaura.
-    expect(byId("e2")).toMatchObject({ decision: "deny", origin: "user", answer: "no" });
+    expect(byId("e2")).toMatchObject({ decision: "deny", origin: "unattended" });
     const third = await start(once(use("e3", "Edit", { file_path: "a.txt", old_string: "dos", new_string: "tres" })), {
       workspace: ws,
       continueLatest: true,
@@ -403,7 +405,7 @@ describe("subagentes y tareas en el transcript", () => {
   });
 });
 
-describe("las sesiones, protegidas del propio agente", () => {
+describe("las sesiones (y todo ~/.harness), protegidas del propio agente", () => {
   const call = (name: string, input: unknown = {}): ToolUseBlock => ({ type: "tool_use", id: "x", name, input });
 
   it("Edit y Write sobre un transcript se deniegan en bypass aunque --allow \"Edit(**)\"; también una redirección", async () => {
@@ -411,15 +413,15 @@ describe("las sesiones, protegidas del propio agente", () => {
     mkdirSync(root, { recursive: true });
     const transcript = path.join(realpathSync(root), "tienda-12345678", "s.jsonl");
     const policy = new PolicyEngine(
-      { workspace: tmp("lab-sessions-ws-"), mode: "bypass", rules: emptyRules(), flagRules: { allow: ["Edit(**)", "Write(**)", "Bash"] }, sessionsRoot: realpathSync(root) },
+      { workspace: tmp("lab-sessions-ws-"), mode: "bypass", rules: emptyRules(), flagRules: { allow: ["Edit(**)", "Write(**)", "Bash"] }, harnessHome: path.dirname(realpathSync(root)) },
       await BashParser.create(),
     );
     for (const name of ["Edit", "Write"])
       expect(policy.evaluate(call(name), { kind: "path", path: transcript, access: "write" })).toEqual({
         kind: "deny",
-        reason: SESSIONS_DENY_REASON,
+        reason: HARNESS_HOME_DENY_REASON,
         origin: "rule",
-        rule: SESSIONS_RULE,
+        rule: HARNESS_HOME_RULE,
         ruleSource: "builtin",
       });
     expect(policy.evaluate(call("Bash"), { kind: "command", command: `echo '{}' >> ${transcript}` })).toMatchObject({ kind: "deny", ruleSource: "builtin" });
@@ -437,7 +439,7 @@ describe("las sesiones, protegidas del propio agente", () => {
     });
     await h.agent.run("reescribe el transcript");
     expect(readFileSync(file, "utf8")).toBe(before);
-    expect(records(fileOf(h)).find((r) => r.type === "approval")).toMatchObject({ decision: "deny", origin: "rule", ruleSource: "builtin", reason: SESSIONS_DENY_REASON });
+    expect(records(fileOf(h)).find((r) => r.type === "approval")).toMatchObject({ decision: "deny", origin: "rule", ruleSource: "builtin", reason: HARNESS_HOME_DENY_REASON });
   });
 
   it("leer un transcript pregunta en default (está fuera del workspace) y se deniega en plan", async () => {
@@ -459,9 +461,9 @@ describe("las sesiones, protegidas del propio agente", () => {
     const transcript = path.join(root, "tienda-12345678", "s.jsonl");
     const read = { kind: "path", path: transcript, access: "read" } as const;
     const bash = await BashParser.create();
-    const engine = (mode: "default" | "plan") => new PolicyEngine({ workspace: home, mode, rules: emptyRules(), sessionsRoot: root }, bash);
+    const engine = (mode: "default" | "plan") => new PolicyEngine({ workspace: home, mode, rules: emptyRules(), harnessHome: path.dirname(root) }, bash);
 
-    expect(engine("default").evaluate(call("Read"), read)).toMatchObject({ kind: "ask", reason: `read session transcript: ${transcript}` });
+    expect(engine("default").evaluate(call("Read"), read)).toMatchObject({ kind: "ask", reason: `read harness file: ${transcript}` });
     expect(engine("plan").evaluate(call("Read"), read)).toMatchObject({ kind: "deny", origin: "mode" });
     // El resto del home sigue leyéndose sin preguntar.
     expect(engine("default").evaluate(call("Read"), { kind: "path", path: path.join(home, "notas.txt"), access: "read" })).toMatchObject({ kind: "allow" });
@@ -472,11 +474,12 @@ describe("las sesiones, protegidas del propio agente", () => {
     expect(engine("default").hidesFromSearch("Grep", transcript, root)).toBe(false);
   });
 
-  it("~/.harness/sessions está entre las rutas ocultas y bwrap la tapa con un tmpfs", async () => {
+  it("~/.harness (con sus sesiones) está entre las rutas ocultas y bwrap la tapa con un tmpfs", async () => {
     await start(answer("x"));
-    expect(defaultHiddenPaths()).toContain(sessionsRoot());
+    const home = path.dirname(sessionsRoot());
+    expect(defaultHiddenPaths()).toContain(home);
     const args = bwrapSandbox.wrap(["cat", "x"], { cwd: "/w", writablePaths: ["/w"], hiddenPaths: defaultHiddenPaths(), network: "none" });
-    const i = args.indexOf(sessionsRoot());
+    const i = args.indexOf(home);
     expect(args[i - 1]).toBe("--tmpfs");
   });
 });

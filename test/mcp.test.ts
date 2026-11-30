@@ -17,8 +17,9 @@ import { FakeProvider, text, use } from "./fake-provider.js";
 const FIXTURE = fileURLToPath(new URL("./fixtures/mcp-server.mjs", import.meta.url));
 const tmp = () => realpathSync(mkdtempSync(path.join(os.tmpdir(), "lab-mcp-")));
 
-const stdio = (name: string, env: Record<string, string> = {}, extra: Partial<McpServerEntry["config"]> = {}): McpServerEntry => ({
+const stdio = (name: string, env: Record<string, string> = {}, extra: { network?: "none" } = {}): McpServerEntry => ({
   name,
+  source: "project",
   file: ".mcp.json",
   config: { type: "stdio", command: process.execPath, args: [FIXTURE], env, ...extra },
 });
@@ -51,39 +52,40 @@ describe("loadMcpConfig", () => {
 
   it("lee servidores stdio y expande ${VAR} y ${VAR:-defecto} en command, args y env", () => {
     const ws = wsWith({ mcpServers: { github: { command: "${BIN:-github-mcp-server}", args: ["stdio", "--toolsets=${SETS}"], env: { T: "${TOKEN}" } } } });
-    const { servers, warnings } = loadMcpConfig(ws, { TOKEN: "valor-falso", SETS: "issues" });
+    const { servers, warnings } = loadMcpConfig(ws, { env: { TOKEN: "valor-falso", SETS: "issues" } });
     expect(warnings).toEqual([]);
     expect(servers).toEqual([
-      { name: "github", file: path.join(ws, ".mcp.json"), config: { type: "stdio", command: "github-mcp-server", args: ["stdio", "--toolsets=issues"], env: { T: "valor-falso" } } },
+      { name: "github", source: "project", file: path.join(ws, ".mcp.json"), config: { type: "stdio", command: "github-mcp-server", args: ["stdio", "--toolsets=issues"], env: { T: "valor-falso" } } },
     ]);
   });
 
   it("una variable sin definir deja el servidor fuera, con aviso de cuál falta", () => {
-    const { servers, warnings } = loadMcpConfig(wsWith({ mcpServers: { github: { command: "x", env: { T: "${GITHUB_PERSONAL_ACCESS_TOKEN}" } } } }), {});
+    const { servers, warnings } = loadMcpConfig(wsWith({ mcpServers: { github: { command: "x", env: { T: "${GITHUB_PERSONAL_ACCESS_TOKEN}" } } } }), { env: {} });
     expect(servers).toEqual([]);
     expect(warnings[0]).toMatch(/variables sin definir: \$GITHUB_PERSONAL_ACCESS_TOKEN/);
   });
 
   it('un proyecto no puede sacar un servidor del sandbox: "sandbox": false se ignora con aviso', () => {
-    const { servers, warnings } = loadMcpConfig(wsWith({ mcpServers: { s: { command: "x", sandbox: false } } }), {});
+    const { servers, warnings } = loadMcpConfig(wsWith({ mcpServers: { s: { command: "x", sandbox: false } } }), { env: {} });
     expect(servers[0]!.config).toEqual({ type: "stdio", command: "x", args: [], env: {} });
     expect(warnings[0]).toMatch(/"sandbox": false: se ignora y corre dentro del sandbox \(usa --sandbox none\)/);
   });
 
   it("puede cortar la red de un servidor, no abrirla", () => {
-    const { servers } = loadMcpConfig(wsWith({ mcpServers: { a: { command: "x", sandbox: { network: "none" } }, b: { command: "x", sandbox: { network: "host" } } } }), {});
-    expect(servers.map((s) => s.config.network)).toEqual(["none", undefined]);
+    const { servers } = loadMcpConfig(wsWith({ mcpServers: { a: { command: "x", sandbox: { network: "none" } }, b: { command: "x", sandbox: { network: "host" } } } }), { env: {} });
+    expect(servers.map((s) => (s.config.type === "stdio" ? s.config.network : "http"))).toEqual(["none", undefined]);
   });
 
-  it("ignora con aviso HTTP, nombres inválidos y entradas mal formadas; un JSON roto no tumba el arranque", () => {
+  it("lee servidores HTTP; ignora con aviso SSE, nombres inválidos y entradas mal formadas; un JSON roto no tumba el arranque", () => {
     const { servers, warnings } = loadMcpConfig(
-      wsWith({ mcpServers: { remoto: { url: "https://example.org/mcp" }, sse: { type: "http", url: "https://x" }, "a__b": { command: "x" }, roto: { args: [] }, ok: { command: "x" } } }),
-      {},
+      wsWith({ mcpServers: { remoto: { url: "https://example.org/mcp" }, sse: { type: "sse", url: "https://x" }, "a__b": { command: "x" }, roto: { args: [] }, ok: { command: "x" } } }),
+      { env: {} },
     );
-    expect(servers.map((s) => s.name)).toEqual(["ok"]);
-    expect(warnings).toHaveLength(4);
-    expect(warnings.filter((w) => /solo tiene el transporte stdio/.test(w))).toHaveLength(2);
-    expect(loadMcpConfig(wsWith("{ no es json"), {}).warnings[0]).toMatch(/JSON inválido/);
+    expect(servers.map((s) => s.name)).toEqual(["remoto", "ok"]);
+    expect(servers[0]!.config).toEqual({ type: "http", url: "https://example.org/mcp", headers: {}, oauth: {} });
+    expect(warnings).toHaveLength(3);
+    expect(warnings.filter((w) => /SSE no está soportado/.test(w))).toHaveLength(1);
+    expect(loadMcpConfig(wsWith("{ no es json"), { env: {} }).warnings[0]).toMatch(/JSON inválido/);
   });
 
   it("expandVars deja tal cual lo que no tiene la forma ${VAR}", () => {
@@ -98,7 +100,7 @@ describe("McpManager", () => {
       const m = manager([stdio("fake", { FOO: "bar" })]);
       await m.connectAll();
       expect(m.servers()[0]).toMatchObject({ name: "fake", status: "connected", sandbox: "none", serverInfo: { name: "fake", version: "1.0.0" } });
-      expect(m.tools().map((t) => t.name)).toEqual(["echo", "env", "cwd", "touch", "fail", "crash"]);
+      expect(m.tools().map((t) => t.name)).toEqual(["echo", "env", "cwd", "slow", "touch", "fail", "addtool", "crash"]);
       expect(m.tools()[0]).toMatchObject({ server: "fake", description: "Devuelve el texto", annotations: { readOnlyHint: true } });
       expect(textOf(await m.callTool("fake", "echo", { text: "hola" }))).toBe("echo: hola");
       expect(textOf(await m.callTool("fake", "env", { name: "FOO" }))).toBe("bar");

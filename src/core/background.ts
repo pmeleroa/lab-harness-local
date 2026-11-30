@@ -36,6 +36,8 @@ export interface TaskResult {
 export interface TaskNotification {
   task: TaskInfo;
   summary: string;
+  /** No lanza turno por sí sola: espera al siguiente mensaje. */
+  quiet?: boolean;
 }
 
 export interface StartTask {
@@ -44,7 +46,7 @@ export interface StartTask {
   /**
    * El trabajo en sí. Debe terminar cuando se aborte `signal`; lo que devuelva después de un abort se descarta.
    * Si lanza una excepción, la tarea queda como `failed` con el mensaje como resumen. `id` es el de la tarea (un
-   * subagente lo usa como el suyo, para que sus eventos y su aviso coincidan).
+   * subagente lo usa como el suyo, para que /tasks y sus eventos coincidan).
    */
   run(signal: AbortSignal, id: string): Promise<TaskResult>;
 }
@@ -60,6 +62,8 @@ interface Entry {
   done: Promise<void>;
   /** Si el final de la tarea genera notificación. Un kill pedido por el modelo (KillShell) no la necesita. */
   notify: boolean;
+  /** Notifica pero sin despertar al agente: el aviso espera al siguiente mensaje (un /stop del usuario). */
+  quiet?: boolean;
   killSummary?: string;
 }
 
@@ -74,7 +78,7 @@ export function formatNotification(n: TaskNotification): string {
   ].join("\n");
 }
 
-/** Los avisos como bloques de texto para el siguiente mensaje de usuario. */
+/** Los avisos como prompt de un turno que nadie ha escrito (el agente estaba parado cuando llegaron). */
 export function notificationBlocks(ns: TaskNotification[]): Block[] {
   return ns.map((n) => ({ type: "text", text: formatNotification(n) }));
 }
@@ -83,13 +87,14 @@ const DEFAULT_POLICIES: Record<TaskKind, RunEndPolicy> = { shell: "kill", agent:
 
 /**
  * Tareas en segundo plano de una sesión. Cada una tiene su propio AbortController: nada las enlaza con el signal
- * del run que las lanzó, así que Ctrl+C sobre el run no las mata; solo kill(), runEnd() o disposeAll().
+ * del run que las lanzó, así que Ctrl+C sobre el principal no las mata; solo kill(), runEnd() o disposeAll().
  * Al terminar dejan una notificación en la bandeja, que el loop vacía con drain().
  */
 export class BackgroundTasks {
   private entries = new Map<string, Entry>();
   private inbox: TaskNotification[] = [];
   private waiters = new Set<() => void>();
+  private notifyListeners = new Set<() => void>();
   private policies: Record<TaskKind, RunEndPolicy>;
 
   constructor(private o: BackgroundTasksOptions = {}) {
@@ -114,6 +119,19 @@ export class BackgroundTasks {
     return { ...info };
   }
 
+  /**
+   * Tareas de una sesión anterior (al retomarla): solo para listarlas. Ninguna sigue corriendo, porque murieron con
+   * su proceso; no notifican ni se pueden matar. Un id que ya existe se ignora.
+   */
+  restoreFinished(tasks: TaskInfo[]): void {
+    for (const info of tasks) {
+      if (this.entries.has(info.id) || info.status === "running") continue;
+      const controller = new AbortController();
+      controller.abort();
+      this.entries.set(info.id, { info: { ...info }, controller, notify: false, done: Promise.resolve() });
+    }
+  }
+
   get(id: string): TaskInfo | undefined {
     const e = this.entries.get(id);
     return e && { ...e.info };
@@ -126,13 +144,15 @@ export class BackgroundTasks {
 
   /**
    * Aborta una tarea y espera a que su trabajo termine. Devuelve su estado final, o undefined si no existe.
-   * Con `notify: false` no deja notificación (el que la mata ya lo sabe).
+   * Con `notify: false` no deja notificación (el que la mata ya lo sabe). Con `quiet`, la deja pero sin avisar a
+   * los suscriptores de onNotify: no lanza un turno, va con el siguiente mensaje.
    */
-  async kill(id: string, o: { notify?: boolean; reason?: string } = {}): Promise<TaskInfo | undefined> {
+  async kill(id: string, o: { notify?: boolean; reason?: string; quiet?: boolean } = {}): Promise<TaskInfo | undefined> {
     const e = this.entries.get(id);
     if (!e) return undefined;
     if (e.info.status === "running") {
       e.notify = o.notify ?? true;
+      e.quiet = o.quiet ?? false;
       e.killSummary = o.reason ?? "Killed.";
       e.controller.abort();
     }
@@ -142,7 +162,7 @@ export class BackgroundTasks {
 
   /**
    * Fin de un run sin turno siguiente: mata las tareas con política `kill` (sin notificación: no hay quien la lea)
-   * y devuelve las que mató.
+   * y devuelve las que mató, para dejar constancia en el transcript.
    */
   async runEnd(): Promise<TaskInfo[]> {
     const doomed = this.list({ running: true }).filter((t) => this.policies[t.kind] === "kill");
@@ -161,7 +181,7 @@ export class BackgroundTasks {
    * avisos suyos aún sin entregar (una que terminó justo cuando acababa el run).
    */
   needsFollowUp(): boolean {
-    return this.awaited().length > 0 || this.inbox.some((n) => this.policies[n.task.kind] === "wait");
+    return this.awaited().length > 0 || this.inbox.some((n) => !n.quiet && this.policies[n.task.kind] === "wait");
   }
 
   /** Se resuelve cuando hay alguna notificación pendiente (al momento, si ya la hay). */
@@ -178,13 +198,19 @@ export class BackgroundTasks {
     });
   }
 
+  /** Avisa cada vez que entra una notificación que no es `quiet` (para lanzar un turno con el agente parado). */
+  onNotify(l: () => void): () => void {
+    this.notifyListeners.add(l);
+    return () => this.notifyListeners.delete(l);
+  }
+
   get pending(): number {
     return this.inbox.length;
   }
 
-  /** Cuántas de las pendientes justifican un turno por sí solas. */
+  /** Cuántas de las pendientes justifican un turno por sí solas (las que no son `quiet`). */
   get wakeups(): number {
-    return this.inbox.length;
+    return this.inbox.filter((n) => !n.quiet).length;
   }
 
   /** Saca las notificaciones pendientes, en orden de llegada. */
@@ -217,7 +243,15 @@ export class BackgroundTasks {
       ...(e.info.kind === "shell" ? { exitCode: e.info.exitCode ?? null } : {}),
     });
     if (!e.notify) return;
-    this.inbox.push({ task: { ...e.info }, summary });
+    this.inbox.push({ task: { ...e.info }, summary, ...(e.quiet ? { quiet: true } : {}) });
     for (const w of [...this.waiters]) w();
+    if (e.quiet) return;
+    for (const l of [...this.notifyListeners]) {
+      try {
+        l();
+      } catch {
+        // Un consumidor roto no debe dejar la tarea a medio cerrar.
+      }
+    }
   }
 }
