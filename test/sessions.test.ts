@@ -427,6 +427,26 @@ describe("las sesiones, protegidas del propio agente", () => {
     expect(records(fileOf(plan.h)).find((r) => r.type === "approval")).toMatchObject({ decision: "deny", origin: "mode", reason: expect.stringMatching(/^plan mode: read outside workspace/) });
   });
 
+  it("con el home como workspace, leer un transcript sigue preguntando, plan lo deniega y las búsquedas lo omiten", async () => {
+    const root = realpathSync(sessionsRoot());
+    mkdirSync(root, { recursive: true });
+    const home = realpathSync(os.homedir());
+    const transcript = path.join(root, "tienda-12345678", "s.jsonl");
+    const read = { kind: "path", path: transcript, access: "read" } as const;
+    const bash = await BashParser.create();
+    const engine = (mode: "default" | "plan") => new PolicyEngine({ workspace: home, mode, rules: emptyRules(), sessionsRoot: root }, bash);
+
+    expect(engine("default").evaluate(call("Read"), read)).toMatchObject({ kind: "ask", reason: `read session transcript: ${transcript}` });
+    expect(engine("plan").evaluate(call("Read"), read)).toMatchObject({ kind: "deny", origin: "mode" });
+    // El resto del home sigue leyéndose sin preguntar.
+    expect(engine("default").evaluate(call("Read"), { kind: "path", path: path.join(home, "notas.txt"), access: "read" })).toMatchObject({ kind: "allow" });
+
+    // Un Glob o Grep sobre el home los omite; uno que parte de dentro de las sesiones (ya preguntado) no.
+    expect(engine("default").hidesFromSearch("Grep", transcript, home)).toBe(true);
+    expect(engine("default").hidesFromSearch("Grep", path.join(home, "notas.txt"), home)).toBe(false);
+    expect(engine("default").hidesFromSearch("Grep", transcript, root)).toBe(false);
+  });
+
   it("~/.harness/sessions está entre las rutas ocultas y bwrap la tapa con un tmpfs", async () => {
     await start(answer("x"));
     expect(defaultHiddenPaths()).toContain(sessionsRoot());

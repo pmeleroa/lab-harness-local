@@ -172,8 +172,12 @@ export class PolicyEngine {
   /**
    * Si una búsqueda (Glob, Grep) autorizada sobre `root` debe omitir este fichero: lo deniega una regla de lectura,
    * o lo marca una regla `ask` que no es la que ya se preguntó para la raíz. Solo cuentan las reglas con ruta.
+   * Los transcripts también se omiten cuando la raíz autorizada los contiene (un workspace que es el home), salvo
+   * que la búsqueda ya parta de dentro de `~/.harness/sessions`: ahí se preguntó por ellos.
    */
   hidesFromSearch(toolName: string, absPath: string, root: string): boolean {
+    const sessions = this.cfg.sessionsRoot;
+    if (sessions && isInside(sessions, absPath) && !isInside(sessions, root)) return true;
     const tools = new Set([toolName, "Read"]);
     const hit = (list: RuleList, p: string) =>
       [...this.sessionRules[list], ...this.rules[list]].some(
@@ -251,7 +255,12 @@ export class PolicyEngine {
     if (ruled) return ruled;
 
     const inside = isInside(this.cfg.workspace, absPath);
-    if (access === "read") return inside ? policy("allow", "read inside workspace") : policy("ask", `read outside workspace: ${absPath}`);
+    if (access === "read") {
+      // Si el workspace contiene `~/.harness/sessions` (p. ej. es el home), leer un transcript sigue preguntando: son
+      // conversaciones de otros workspaces. Una regla allow explícita (arriba) sí lo abre.
+      if (inside && root && isInside(root, absPath)) return policy("ask", `read session transcript: ${absPath}`);
+      return inside ? policy("allow", "read inside workspace") : policy("ask", `read outside workspace: ${absPath}`);
+    }
     if (!inside) return policy("ask", `write outside workspace: ${absPath}`);
     if (this.cfg.mode === "acceptEdits" || this.cfg.mode === "bypass") return byMode("allow", `${this.cfg.mode}: write inside workspace`);
     return policy("ask", `write ${absPath}`);
