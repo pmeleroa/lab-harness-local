@@ -293,6 +293,31 @@ describe("retomar: --continue, --resume y --fork-session", () => {
     expect(synthetic).toHaveLength(1);
   });
 
+  it("en un lote en paralelo, la lectura que ya terminó se guarda aunque otra siga esperando permiso", async () => {
+    const ws = tmp("lab-sessions-ws-");
+    writeFileSync(path.join(ws, "a.txt"), "uno\n");
+    const outside = path.join(tmp("lab-sessions-out-"), "fuera.txt");
+    writeFileSync(outside, "otro\n");
+    // La primera lectura es del workspace y corre sin preguntar; la segunda es de fuera y se queda en la pregunta.
+    const asked: string[] = [];
+    const never: Approver = (req) => (asked.push(req.call.id), new Promise(() => {}));
+    const cut = await start(once(use("r1", "Read", { file_path: "a.txt" }), use("r2", "Read", { file_path: outside })), { workspace: ws, approver: never });
+    void cut.h.agent.run("lee a.txt y el de fuera");
+    await vi_waitFor(() => asked.length === 1);
+    const file = fileOf(cut.h);
+    const results = records(file).flatMap((r) => (r.type === "message" ? r.message.content.filter((b) => b.type === "tool_result") : []));
+    expect(results.map((b) => (b as { tool_use_id: string }).tool_use_id)).toEqual(["r1"]);
+
+    const { h, provider } = await start(answer("retomo"), { workspace: ws, continueLatest: true });
+    await h.agent.run("sigue");
+    const last = provider.requests[0]!.messages.at(-1)!.content;
+    expect(last.map((b) => (b.type === "tool_result" ? `${b.tool_use_id}:${b.content === RESUME_INTERRUPTED ? "sintético" : "real"}` : b.type))).toEqual([
+      "r1:real",
+      "r2:sintético",
+      "text",
+    ]);
+  });
+
   it("lo que no se restaura: el modo, los «siempre» y lo leído; el modelo y la ventana salen de esta invocación", async () => {
     const ws = tmp("lab-sessions-ws-");
     writeFileSync(path.join(ws, "a.txt"), "uno\n");

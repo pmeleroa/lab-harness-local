@@ -422,14 +422,21 @@ export class Agent {
   private async executeCalls(calls: ToolUseBlock[], signal: AbortSignal): Promise<ToolResultBlock[]> {
     const results: ToolResultBlock[] = [];
     let batch: ToolUseBlock[] = [];
-    // Cada resultado se escribe al acabar su llamada (o su lote en paralelo), en orden: un corte a mitad de turno no
-    // pierde los de las tools que ya corrieron. Al leer, los mensajes de usuario seguidos se fusionan en uno.
-    const done = (rs: ToolResultBlock[]) => {
-      results.push(...rs);
-      if (rs.length) this.deps.session.append({ type: "message", ts: now(), message: { role: "user", content: rs } });
-    };
+    // Cada resultado se escribe en cuanto acaba su llamada, también dentro de un lote en paralelo: un corte a mitad de
+    // turno (una lectura esperando permiso junto a otra ya terminada) no pierde los de las tools que ya corrieron.
+    // En el transcript van por orden de fin, y al leer los mensajes de usuario seguidos se fusionan en uno; el orden
+    // de las llamadas solo se conserva en `results`, el que ve el modelo.
+    const persist = (r: ToolResultBlock) =>
+      this.deps.session.append({ type: "message", ts: now(), message: { role: "user", content: [r] } });
     const flush = async () => {
-      done(await Promise.all(batch.map((c) => this.executeOne(c, signal))));
+      const rs = await Promise.all(
+        batch.map(async (c) => {
+          const r = await this.executeOne(c, signal);
+          persist(r);
+          return r;
+        }),
+      );
+      results.push(...rs);
       batch = [];
     };
     for (const call of calls) {
@@ -438,7 +445,9 @@ export class Agent {
         continue;
       }
       await flush();
-      done([await this.executeOne(call, signal)]);
+      const r = await this.executeOne(call, signal);
+      persist(r);
+      results.push(r);
     }
     await flush();
     return results;
