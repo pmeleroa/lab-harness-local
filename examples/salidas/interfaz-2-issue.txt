@@ -1,0 +1,58 @@
+subagentes: explore, general
+hooks (dentro del sandbox):
+  PreToolUse(Bash): node .harness/hooks/check-commit.mjs
+mcp: github (/home/lector/.local/bin/github-mcp-server stdio --tools=issue_read --read-only) 1
+tools, sandbox bwrap
+endpoint: http://host.docker.internal:11435/v1
+Ctrl+C interrumpe la tarea en curso; dos veces, sale. Escribe / para ver los comandos.
+
+
+❯ /models
+  MODELO      PROVEEDOR  PUBLICADO
+● qwen2.5:7b  library    2026-11-05
+  qwen3:8b    library    2026-09-15
+
+2 modelos
+
+❯ /model qwen3:8b
+✓ modelo: qwen3:8b · defecto en /home/lector/.harness/settings.json
+
+❯ /mcp
+
+  ✓ github  conectado  stdio · proyecto · sandbox bwrap  1 tool
+
+  1 de 1 conectados · /mcp <servidor> para ver sus tools
+
+❯ Lee la issue 8 de pmeleroa/lab-harness-local con la herramienta de GitHub y resume qué pide.
+✻ razonamiento · ~301 tokens
+? mcp__github__issue_read
+{"method":"get","owner":"pmeleroa","repo":"lab-harness-local","issue_number":8} → sí
+
+⏺ mcp__github__issue_read({"method":"get","owner":"pmeleroa","repo":"lab-harness-local","issue_numbe
+r":8})
+  ⎿ ✓ {"number":8,"title":"Gastos de envío en el total del pedido","body":"El total del pedido no
+inclu... · 1241ms
+✻ razonamiento · ~297 tokens
+La issue 8 pide implementar la lógica de cálculo de gastos de envío en un carrito de compras,
+siguiendo estas reglas:
+• Si el importe neto (sin IVA y con descuento aplicado) es <50€, el envío cuesta 4,95€ (ya incluye
+IVA).
+• Si es ≥50€, el envío es gratis.
+• Orden de cálculo: descuento → IVA → envío.
+• Requisitos:
+  1. Exportar `SHIPPING_FEE = 4.95`, `FREE_SHIPPING_THRESHOLD = 50` y `shipping(net): number` en
+`src/pricing.ts`.
+  2. El método `total()` de `src/cart.ts` debe sumar el envío al total.
+  3. Tests en `test/pricing.test.ts` para:
+     • 49,99€ → 4,95€ de envío.
+     • 50€ → 0€ de envío.
+     • Verificar que `total()` incluya el envío.
+  4. Asegurar que `npm test` pase.
+
+╰─ ✓ end_turn   ◆ qwen3:8b   ↻ 2 turnos   ◇ 1 tool   ◷ 27.3s   » 41 tok/s   ↑ 6.5k  ↓ 862
+   sesión c59cef40  ·  1 prompt  ·  ↑ 6.5k  ↓ 862  ·  ctx ▕███▉░░░░░░░░░░░░▏ 4k/16k 25%
+
+╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ ❯  escribe un mensaje · / comandos                                                               │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+ modelo qwen3:8b · modo default · ctx ▕██▌░░░░░░░▏ 4k/16k 25% · sesión c59ce… Ctrl+C dos veces sale

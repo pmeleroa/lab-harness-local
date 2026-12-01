@@ -1,0 +1,58 @@
+ ███████║███████║██████╔╝██╔██╗ ██║█████╗  ███████╗███████╗    ██║     ███████║██████╔╝
+ ██╔══██║██╔══██║██╔══██╗██║╚██╗██║██╔══╝  ╚════██║╚════██║    ██║     ██╔══██║██╔══██╗
+ ██║  ██║██║  ██║██║  ██║██║ ╚████║███████╗███████║███████║    ███████╗██║  ██║██████╔╝
+ ╚═╝  ╚═╝╚═╝  ╚═╝╚═╝  ╚═╝╚═╝  ╚═══╝╚══════╝╚══════╝╚══════╝    ╚══════╝╚═╝  ╚═╝╚═════╝
+ agente de código en terminal · v1.0.0
+
+workspace: /home/lector/tienda-demo
+sesión: 5c9c20b0-4ae8-4a64-9481-bc6353a19ef2
+modelo: qwen3:8b
+modo: default
+sandbox: bwrap
+skills: convencion-commits
+subagentes: explore, general
+hooks (dentro del sandbox):
+  PreToolUse(Bash): node .harness/hooks/check-commit.mjs
+mcp: github (/home/lector/.local/bin/github-mcp-server stdio --tools=issue_read --read-only) 1
+tools, sandbox bwrap
+endpoint: http://host.docker.internal:11435/v1
+Ctrl+C interrumpe la tarea en curso; dos veces, sale. Escribe / para ver los comandos.
+
+
+❯ /sessions
+  ID        ÚLTIMA  PROMPTS  MODELO    PRIMER PROMPT
+  c59cef40  ahora        14  qwen3:8b  Lee la issue 8 de pmeleroa/lab-harness-local con la herramie…
+
+1 sesión · /resume <id> para continuar una
+
+❯ /resume c59cef40
+↻ sesión c59cef40 retomada · 14 prompts · ahora
+  tú:     Haz git add -A y git commit siguiendo la convención del proyecto, en dos llamadas a Bas…
+  agente: El commit se realizó correctamente siguiendo la convención del proyecto. 🎉 ¿Hay algo m…
+
+❯ ¿Qué falta de la issue 8? Contesta en tres líneas como mucho.
+✻ razonamiento · ~655 tokens
+La issue 8 está completada:
+• Se implementó la lógica de envío con IVA y umbrales.
+• Se añadieron exports en `pricing.ts` y pruebas en `cart.test.ts`.
+• Todos los tests pasaron y el commit sigue la convención. ✅
+
+╰─ ✓ end_turn   ◆ qwen3:8b   ↻ 1 turno   ◷ 21.6s   » 29 tok/s   ↑ 7.1k  ↓ 626
+   sesión c59cef40  ·  15 prompts  ·  ↑ 315k  ↓ 39k  ·  ctx ▕███████▋░░░░░░░░▏ 7.7k/16k 47%
+
+❯ /fork 1
+↻ sesión e0443eeb fork de c59cef40 · 14 prompts · ahora
+  tú:     Haz git add -A y git commit siguiendo la convención del proyecto, en dos llamadas a Bas…
+  agente: El commit se realizó correctamente siguiendo la convención del proyecto. 🎉 ¿Hay algo m…
+
+❯ /sessions
+  ID        ÚLTIMA  PROMPTS  MODELO    PRIMER PROMPT
+● e0443eeb  ahora        14  qwen3:8b  Lee la issue 8 de pmeleroa/lab-harness-local con la herramie…
+  c59cef40  ahora        15  qwen3:8b  Lee la issue 8 de pmeleroa/lab-harness-local con la herramie…
+
+2 sesiones · /resume <id> para continuar una
+
+╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ ❯  escribe un mensaje · / comandos                                                               │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+ modelo qwen3:8b · modo default · ctx ▕████▌░░░░░▏ 7.3k/16k 45% · sesión e04… Ctrl+C dos veces sale

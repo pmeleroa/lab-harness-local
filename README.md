@@ -108,6 +108,30 @@ harness -w ~/tienda-demo --context-window 16384 --output-format stream-json \
 
 Sale con 0 si el run acaba en `end_turn`, con 1 si no, con 130 con Ctrl+C y con 2 por argumentos inválidos. Con terminal en stdin y stderr, las preguntas de permiso se hacen por la de error (`[y]` sí, `[a]` siempre, `[n]` no, o escribe por qué). Sin terminal no hay nadie que conteste: lo que preguntaría se deniega, el registro lo apunta como `unattended` (no como una respuesta tuya) y el modelo sabe que no hay a quién preguntar, que no lo reintente con otra herramienta y que acabe informando de lo que necesitaba permiso. Lo que tenga que pasar sin preguntar se dice antes, con `--allow` o con reglas en `settings.json`.
 
+### El recorrido
+
+La parte 9 resuelve la [issue 8](https://github.com/pmeleroa/lab-harness-local/issues/8) (los gastos de envío) en una sola sesión de la interfaz, sobre una copia de la tienda con su propio git, con `qwen3:8b` y una ventana de 16.384. Con el binario de `github-mcp-server` y el token de «Extensibilidad», y el servidor arrancado con `OLLAMA_CONTEXT_LENGTH=16384 ollama serve`:
+
+```bash
+cp -r examples/demo ~/tienda-demo
+(cd ~/tienda-demo && npm install && git init -q && git add -A && git commit -qm "chore: estado inicial")
+export GITHUB_PERSONAL_ACCESS_TOKEN=<tu token>
+harness --workspace ~/tienda-demo --context-window 16384
+```
+
+`npm install` va antes y fuera del harness: dentro, los comandos corren en el sandbox. En la interfaz, en este orden:
+
+- `/models` y `/model qwen3:8b`.
+- `/mcp` y «Lee la issue 8 de pmeleroa/lab-harness-local con la herramienta de GitHub y resume qué pide.».
+- `/mode plan` y «Lee con Read, uno a uno, src/pricing.ts, src/cart.ts y test/pricing.test.ts, y propón un plan breve para la issue: como mucho cinco pasos, sin código.».
+- `/mode default` y un cambio por mensaje: `src/pricing.ts`, `src/cart.ts`, dos tests de `shipping` y un `test/cart.test.ts` con dos tests de `total()`, cada uno con «Léelo antes con Read y usa Edit.».
+- «Ejecuta npm test con Bash en segundo plano (run_in_background) y, cuando llegue el aviso de que ha terminado, dime qué ha pasado.», con «siempre», y `/tasks`.
+- `/context`.
+- «Haz git add -A y git commit siguiendo la convención del proyecto, en dos llamadas a Bash distintas.».
+- `/exit`, otra vez `harness`, `/sessions`, `/resume <id>` y `/fork 1`.
+
+Con `qwen3:8b` cada cambio va en su mensaje: el modelo razona antes de contestar, y planificar o editar varios ficheros a la vez puede gastar la reserva de 4.096 tokens y cortar el turno con `max_tokens`. Las pantallas de una ejecución, con lo que salió mal y cómo se corrigió, están en `examples/salidas/interfaz-*.txt`, y las consultas `jq` sobre su transcript, en `interfaz-9-consultas.txt`. Para dejarlo como estaba, borra `~/tienda-demo`, su carpeta en `~/.harness/sessions` y el `model` de `~/.harness/settings.json`.
+
 ### Modelos
 
 `harness models` (y `/models` en la interfaz) lista el catálogo del endpoint. `/model <id>` cambia el modelo desde el siguiente mensaje, escribe un `meta` nuevo en el transcript y lo guarda como defecto en `~/.harness/settings.json`. La ventana no cambia si la fijaste con `--context-window` (o en settings); si no, vuelve a la del adaptador, porque el catálogo de Ollama no la trae. En Ollama la ventana la fija el servidor para todos los modelos (`OLLAMA_CONTEXT_LENGTH`), y `--context-window` tiene que coincidir con ella.
@@ -255,7 +279,7 @@ Ten cuidado con los repositorios ajenos: sus hooks y su `.mcp.json` se ejecutan 
 
 ### El ejemplo: arreglar una issue y hacer commit
 
-`examples/demo` trae una skill con la convención de commits del proyecto (`.harness/skills/convencion-commits`), un hook `PreToolUse` que bloquea un `git commit` cuyo mensaje no la cumple (`.harness/hooks/check-commit.mjs`) y un `.mcp.json` con `github-mcp-server` limitado a una tool de solo lectura, `issue_read`. La tarea de la parte 6 es la [issue 4](https://github.com/pmeleroa/lab-harness-local/issues/4) de este repositorio; la de la parte 9, la [issue 8](https://github.com/pmeleroa/lab-harness-local/issues/8) (ver «Interfaz: el recorrido»).
+`examples/demo` trae una skill con la convención de commits del proyecto (`.harness/skills/convencion-commits`), un hook `PreToolUse` que bloquea un `git commit` cuyo mensaje no la cumple (`.harness/hooks/check-commit.mjs`) y un `.mcp.json` con `github-mcp-server` limitado a una tool de solo lectura, `issue_read`. La tarea de la parte 6 es la [issue 4](https://github.com/pmeleroa/lab-harness-local/issues/4) de este repositorio; la de la parte 9, la [issue 8](https://github.com/pmeleroa/lab-harness-local/issues/8) (ver «Uso: el recorrido»).
 
 Instala el binario de `github-mcp-server` (Linux; en macOS, el fichero `Darwin` de la [página del release](https://github.com/github/github-mcp-server/releases/tag/v2.1.0)):
 
