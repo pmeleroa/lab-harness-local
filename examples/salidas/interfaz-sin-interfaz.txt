@@ -1,0 +1,23 @@
+$ echo "Ejecuta npm test con Bash y dime cuántos tests pasan. Después anota ese número en NOTAS.md." | harness -m qwen3:8b --context-window 16384 --allow "Bash(npm test)" --output-format stream-json 2>/dev/null | jq -r 'select(.t == "tool_start" or .t == "permission_decision" or .t == "run_end") | [.t, .call.name // .reason, .decision // "", .source // ""] | @tsv'
+permission_decision	Bash	allow	policy
+tool_start	Bash		
+permission_decision	Write	deny	unattended
+run_end	end_turn		
+(salida: 0)
+
+$ S=$(ls -t ~/.harness/sessions/tienda-script-*/*.jsonl | head -1); jq -r 'select(.type == "approval") | [.tool, .decision, .origin, .ruleSource // "", .rule // "", .reason] | @tsv' "$S"
+Bash	allow	rule	flag	Bash(npm test)	all subcommands allowed
+Write	deny	unattended			write /home/lector/tienda-script/NOTAS.md
+(salida: 0)
+
+$ S=$(ls -t ~/.harness/sessions/tienda-script-*/*.jsonl | head -1); jq -s 'map(select(.type == "approval" and .origin == "user")) | length' "$S"
+0
+(salida: 0)
+
+$ S=$(ls -t ~/.harness/sessions/tienda-script-*/*.jsonl | head -1); jq -r 'select(.type == "message" and .message.role == "assistant") | .message.content[] | select(.type == "text") | .text' "$S" | tail -5
+El comando `npm test` devolvió 0 tests pasados. Sin embargo, no pude escribir el resultado en `NOTAS.md` debido a un error de permisos. Por favor, verifique los permisos del archivo o intente usar `sudo` si es necesario. El número de tests pasados es **0**.
+(salida: 0)
+
+$ git status --short
+(salida: 0)
+
