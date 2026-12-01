@@ -33,8 +33,14 @@ export type PermissionTarget =
   | { kind: "task"; id: string }
   /** Lanzar un subagente de este tipo: se permite salvo regla `Agent` o `Agent(<tipo>)`. */
   | { kind: "agent"; type: string }
-  /** Tool de un servidor MCP: pregunta salvo regla (`mcp__<servidor>`, `mcp__<servidor>__<tool>` o comodín). */
-  | { kind: "mcp"; server: string };
+  /** Tool de un servidor MCP: pregunta salvo regla; en `plan`, solo las de `mcp.readOnly` (settings de usuario). */
+  | { kind: "mcp"; server: string }
+  /** Listar o leer resources MCP: son datos, se permiten (también en `plan`) salvo regla `<Tool>` o `mcp__<servidor>`. */
+  | { kind: "mcpResource"; server?: string }
+  /** Tools del propio harness sin efectos fuera de él (ToolSearch): se permiten salvo regla `<Tool>`. */
+  | { kind: "internal" }
+  /** Sin objetivo que evaluar: pregunta salvo regla `<Tool>`. */
+  | { kind: "none" };
 
 export interface Tool<S extends z.ZodType = z.ZodType> {
   name: string;

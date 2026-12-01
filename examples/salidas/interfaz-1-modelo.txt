@@ -1,0 +1,38 @@
+
+ ██╗  ██╗ █████╗ ██████╗ ███╗   ██╗███████╗███████╗███████╗    ██╗      █████╗ ██████╗
+ ██║  ██║██╔══██╗██╔══██╗████╗  ██║██╔════╝██╔════╝██╔════╝    ██║     ██╔══██╗██╔══██╗
+ ███████║███████║██████╔╝██╔██╗ ██║█████╗  ███████╗███████╗    ██║     ███████║██████╔╝
+ ██╔══██║██╔══██║██╔══██╗██║╚██╗██║██╔══╝  ╚════██║╚════██║    ██║     ██╔══██║██╔══██╗
+ ██║  ██║██║  ██║██║  ██║██║ ╚████║███████╗███████║███████║    ███████╗██║  ██║██████╔╝
+ ╚═╝  ╚═╝╚═╝  ╚═╝╚═╝  ╚═╝╚═╝  ╚═══╝╚══════╝╚══════╝╚══════╝    ╚══════╝╚═╝  ╚═╝╚═════╝
+ agente de código en terminal · v1.0.0
+
+workspace: /home/lector/tienda-demo
+sesión: c59cef40-5037-4e57-bd78-b4416527a825
+modelo: qwen2.5:7b
+modo: default
+sandbox: bwrap
+skills: convencion-commits
+subagentes: explore, general
+hooks (dentro del sandbox):
+  PreToolUse(Bash): node .harness/hooks/check-commit.mjs
+mcp: github (/home/lector/.local/bin/github-mcp-server stdio --tools=issue_read --read-only) 1
+tools, sandbox bwrap
+endpoint: http://host.docker.internal:11435/v1
+Ctrl+C interrumpe la tarea en curso; dos veces, sale. Escribe / para ver los comandos.
+
+
+❯ /models
+  MODELO      PROVEEDOR  PUBLICADO
+● qwen2.5:7b  library    2026-11-05
+  qwen3:8b    library    2026-09-15
+
+2 modelos
+
+❯ /model qwen3:8b
+✓ modelo: qwen3:8b · defecto en /home/lector/.harness/settings.json
+
+╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ ❯  escribe un mensaje · / comandos                                                               │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+ modelo qwen3:8b · modo default · ctx ▕██░░░░░░░░▏ 3.2k/16k 20% · sesión c59… Ctrl+C dos veces sale

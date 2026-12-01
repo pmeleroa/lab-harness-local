@@ -91,3 +91,31 @@ Lo que ocupa la sesión `e6b58a58` frente a lo que carga retomarla. Bytes y regi
 | Primera petición de la sesión (system prompt, tools y la pregunta) | | | 2.537 de entrada |
 | El fichero al final de las dos invocaciones | 87 | 27.506 | ~6.853 |
 | Lo que cargaría retomarla ahora | 40 mensajes | | ~2.855 |
+
+## Parte 9: la interfaz
+
+Una sola sesión en la interfaz de terminal (TUI), sobre la [issue 8](https://github.com/pmeleroa/lab-harness-local/issues/8), en el contenedor de las partes 5 a 8 (Debian 12, `node:22-bookworm`, `bubblewrap` 0.8.0, linux/arm64), con el código del commit `1e3123c` compilado (`npm run build`), `github-mcp-server` v2.1.0 limitado a `--tools=issue_read --read-only` y Ollama 0.40.19 en un servidor aparte con `OLLAMA_CONTEXT_LENGTH=16384` y solo `qwen2.5:7b` y `qwen3:8b` en su catálogo. Arranca con `harness --context-window 16384` sobre una copia de `examples/demo` con su propio git y `npm install` hecho fuera del harness, y sin `~/.harness/settings.json`: empieza con `qwen2.5:7b` y pasa a `qwen3:8b` con `/model`.
+
+La TUI corrió en una pseudoterminal de 100 columnas y 60 filas, con las teclas enviadas por un script, y un emulador de terminal ([pyte](https://github.com/selectel/pyte)) tomó la pantalla en cada momento. Cada fichero es esa pantalla tal cual, sin los colores y sin las líneas en blanco del final; las rutas son las del contenedor. Las respuestas a las preguntas de permiso fueron «sí», salvo «siempre» a `npm test` y cuatro «no» con su motivo, y lo que se escribió cuando el modelo se equivocaba es lo que escribiría quien mira la pantalla.
+
+- `interfaz-0-menu.txt`: el arranque y el menú de `/`, con un comando por parte de la serie.
+- `interfaz-1-modelo.txt`: `/models` y `/model qwen3:8b`, que lo guarda como defecto en `~/.harness/settings.json`.
+- `interfaz-2-issue-pregunta.txt` y `interfaz-2-issue.txt`: `/mcp` con el servidor de GitHub dentro de bwrap, la pregunta de `issue_read` en la TUI y el resumen de la issue.
+- `interfaz-3-plan.txt`: `/mode plan` y el plan, tras leer `src/pricing.ts`.
+- `interfaz-4-pregunta.txt`, `interfaz-4-motivo.txt` y `interfaz-4-cambio.txt`: `/mode default` y los cambios, uno por mensaje. El `Edit` de `src/cart.ts` falla tres veces con `old_string not found` (el `old_string` salta del import a `total()`); un «no» con motivo lo lleva a dos `Edit` de una línea, que salen.
+- `interfaz-5-aviso.txt`, `interfaz-5-tasks.txt`, `interfaz-5-compactar.txt` y `interfaz-5-tests.txt`: `npm test` en segundo plano con «siempre». Falla, y su aviso lanza un turno sin que nadie escriba: el modelo ve que el primer `Edit` de `src/pricing.ts` dejó las constantes dentro de `addVat`. Tras dos «no» con motivo lo reescribe con `Write`. El siguiente `npm test` (otra vez en segundo plano) falla, el aviso lanza otro turno, el contexto se compacta (11k → 4,3k) y, después, el modelo contesta en inglés y con un diagnóstico equivocado; el fallo real es que los tests de `total()` no ponen `quantity`. Con eso arreglado, los 7 tests pasan.
+- `interfaz-6-context.txt`: `/context`, ya compactado.
+- `interfaz-7-commit.txt`: `git add -A`, un `git commit` en inglés y sin `(#8)` que se rechaza con motivo, la skill de la convención y el commit `fix(shipping): implement shipping cost logic per github issue 8 (#8)`. El hook no bloqueó nada: los dos mensajes cumplían su formato.
+- `interfaz-8-resume.txt` y `interfaz-8-fork.txt`: otra invocación de `harness`, `/sessions`, `/resume`, una pregunta sobre lo que falta y `/fork 1`, que deja la copia sin esa pregunta.
+- `interfaz-9-consultas.txt`: las consultas `jq` del README sobre el transcript: los tres `meta` (el arranque, `/model` y `/resume`), quién decidió cada llamada y el razonamiento guardado por turno.
+
+En toda la sesión ningún turno se cortó por `max_tokens`. Antes de ella hubo tres pilotos y dos intentos:
+
+- **Pilotos.** El primero, con `qwen3:8b` a 16.384, cortó 3 de 17 prompts por `max_tokens`: la reserva para la respuesta es `min(4096, 25 % de la ventana)`, y planificar o editar tres ficheros a la vez llevó el razonamiento a 3.200-4.150 tokens. Desde ahí, un cambio por mensaje, el plan breve y «léelo antes con Read»; en el segundo y el tercero no hubo cortes.
+- **Primer intento**, con el código de `8cde094`: salió entero, pero la TUI no pintaba la llamada que bloquea un hook, y el hook bloqueó un commit. Se arregló (`1e3123c`) y se repitió. Sus pantallas y su transcript se perdieron en un reinicio de la máquina.
+- **Segundo intento**, con `1e3123c`: el reinicio lo cortó en el momento 5, esperando a que se aprobara un `Edit`. Se perdieron sus pantallas; `interfaz-intento.txt` son las consultas sobre su transcript.
+- Un arranque más se descartó antes de la primera tarea: el token de GitHub llegó vacío por un error al relanzar el entorno, y el servidor MCP no arrancó.
+
+Un modelo de 8B no responde igual en cada ejecución: esta es una ejecución, no una garantía. Lo que hace el harness (la TUI como consumidor del bus, los permisos, el segundo plano, los turnos automáticos, `/model`, retomar y el razonamiento guardado) lo cubren los tests de `npm test`.
+
+`interfaz-sin-interfaz.txt` es el cierre: el binario `harness` 1.0.0 de `linux-arm64`, compilado con bun 1.4.5 desde el mismo código, en el mismo contenedor, sobre otra copia de la tienda y sin terminal (el prompt llega por stdin). Una regla `--allow "Bash(npm test)"` deja pasar los tests; `--output-format stream-json` saca cada evento como una línea JSON y `jq` se queda con las decisiones, las tools y el final. El `Write` de `NOTAS.md` pregunta, y como no hay nadie que conteste se deniega como `unattended`: en el transcript, ningún `approval` es del usuario. El modelo ejecutó `npm test | grep 'PASS' | wc -l`, que la regla deja pasar porque `grep` y `wc` solo leen; vitest no escribe «PASS», así que contó 0 cuando pasaron los 3 tests, y lo dijo. Es una ejecución, sin repetir.

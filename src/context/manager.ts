@@ -35,10 +35,16 @@ export function estimateBlock(b: Block): number {
   switch (b.type) {
     case "text":
       return estimateText(b.text);
+    case "thinking":
+      return estimateText(b.thinking);
+    case "redacted_thinking":
+      return estimateText(b.data);
     case "tool_use":
       return estimateText(b.name + JSON.stringify(b.input));
     case "tool_result":
       return estimateText(b.content);
+    case "image":
+      return 1_600; // orden de magnitud de una imagen típica
   }
 }
 

@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import type { PermissionMode } from "../policy/engine.js";
 import { matchMcpRule } from "../policy/rules.js";
@@ -65,14 +66,21 @@ export const BUILTIN_AGENTS: AgentDefinition[] = [
   },
 ];
 
-/** Dónde se buscan definiciones. En el lab, solo las del proyecto, como las skills: no hay capa de usuario. */
+/** Raíces donde se buscan definiciones, de menos a más específica, como las skills. Las `.claude/` son por compatibilidad. */
 export function agentRoots(workspace: string): { dir: string; source: AgentDefinition["source"] }[] {
-  return [{ dir: path.join(workspace, ".harness", "agents"), source: "proyecto" }];
+  const home = os.homedir();
+  const roots = [
+    { dir: path.join(home, ".claude", "agents"), source: "usuario" as const },
+    { dir: path.join(home, ".harness", "agents"), source: "usuario" as const },
+    { dir: path.join(workspace, ".claude", "agents"), source: "proyecto" as const },
+    { dir: path.join(workspace, ".harness", "agents"), source: "proyecto" as const },
+  ];
+  return roots.filter((r, i) => roots.findIndex((x) => x.dir === r.dir) === i);
 }
 
 /**
- * Integrados + `<raíz>/<nombre>.md`. Con el mismo nombre gana la más específica (la del proyecto sobre la
- * integrada). `knownTools` filtra las tools de cada definición: las desconocidas y Agent se descartan con aviso.
+ * Integrados + `<raíz>/<nombre>.md`. Con el mismo nombre gana la más específica (proyecto sobre usuario sobre
+ * integrado). `knownTools` filtra las tools de cada definición: las desconocidas y Agent se descartan con aviso.
  */
 export function loadAgents(
   workspace: string,

@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import type { Message } from "../providers/canonical.js";
 
@@ -22,11 +23,19 @@ export const MAX_DESCRIPTION = 250;
 const NAME_RE = /^[a-z0-9][a-z0-9_-]*$/;
 
 /**
- * Raíces donde se buscan skills. El lab solo tiene la del proyecto; `harness` añade las de usuario
- * (`~/.harness/skills`), que pierden frente a las de proyecto con el mismo nombre.
+ * Raíces donde se buscan skills, de menos a más específica: las de usuario (`~/.harness/skills`) pierden frente a
+ * las del proyecto con el mismo nombre. Las `.claude/` se leen por compatibilidad.
  */
 export function skillRoots(workspace: string): { dir: string; source: Skill["source"] }[] {
-  return [{ dir: path.join(workspace, ".harness", "skills"), source: "proyecto" }];
+  const home = os.homedir();
+  const roots = [
+    { dir: path.join(home, ".claude", "skills"), source: "usuario" as const },
+    { dir: path.join(home, ".harness", "skills"), source: "usuario" as const },
+    { dir: path.join(workspace, ".claude", "skills"), source: "proyecto" as const },
+    { dir: path.join(workspace, ".harness", "skills"), source: "proyecto" as const },
+  ];
+  // workspace == home: las de proyecto serían las mismas que las de usuario.
+  return roots.filter((r, i) => roots.findIndex((x) => x.dir === r.dir) === i);
 }
 
 /**

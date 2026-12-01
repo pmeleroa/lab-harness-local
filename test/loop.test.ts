@@ -139,7 +139,7 @@ describe("final: error", () => {
   it("un proveedor que lanza termina el run con error, sin excepción", async () => {
     const provider: Provider = {
       id: "roto",
-      capabilities: { cache: false, parallelTools: false, contextWindow: 1000 },
+      capabilities: { cache: false, thinking: false, parallelTools: false, contextWindow: 1000 },
       // eslint-disable-next-line require-yield
       async *stream() {
         throw new Error("connect ECONNREFUSED 127.0.0.1:11434");
@@ -155,7 +155,7 @@ describe("final: error", () => {
   it("un stream sin message_end es un error", async () => {
     const provider: Provider = {
       id: "cortado",
-      capabilities: { cache: false, parallelTools: false, contextWindow: 1000 },
+      capabilities: { cache: false, thinking: false, parallelTools: false, contextWindow: 1000 },
       async *stream() {
         yield { t: "text_delta", text: "a medias" };
       },
@@ -200,7 +200,7 @@ describe("herramientas que fallan no rompen el bucle", () => {
     );
     await agent.run("lee");
     expect(agent.messages[2]!.content[0]).toMatchObject({ type: "tool_result", is_error: true });
-    expect(JSON.stringify(agent.messages[2])).toContain("No interactive user available");
+    expect(JSON.stringify(agent.messages[2])).toContain("no one is available to approve it");
   });
 
   it("varias llamadas en un turno devuelven los resultados en el mismo orden", async () => {
@@ -243,7 +243,7 @@ describe("permisos en el bucle", () => {
     const { agent } = await runWith(ws, [use("r", "Read", { file_path: "src/a.ts" }), use("e", "Edit", { file_path: "src/a.ts", old_string: "1", new_string: "2" })]);
     await agent.run("cambia");
     expect(readFileSync(path.join(ws, "src/a.ts"), "utf8")).toBe("export const a = 1;\n");
-    expect(resultText(agent)).toContain("No interactive user available");
+    expect(resultText(agent)).toContain("no one is available to approve it");
   });
 
   it("acceptEdits: Read y Edit dentro del workspace, sin preguntar", async () => {
@@ -283,7 +283,7 @@ describe("permisos en el bucle", () => {
     const { agent } = await runWith(ws, [use("w", "Write", { file_path: path.join(outside, "x.txt"), content: "x" })], { permissionMode: "acceptEdits" });
     await agent.run("escribe fuera");
     expect(() => readFileSync(path.join(outside, "x.txt"))).toThrow();
-    expect(resultText(agent)).toContain("No interactive user available");
+    expect(resultText(agent)).toContain("no one is available to approve it");
   });
 
   it("un enlace simbólico hacia fuera se trata como fuera: ni leer ni escribir sin permiso", async () => {

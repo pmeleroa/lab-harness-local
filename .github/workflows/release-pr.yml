@@ -1,0 +1,82 @@
+name: Release PR
+
+# A demanda: calcula la siguiente versión con los commits de main desde el
+# último tag, sube package.json, añade la sección al CHANGELOG y abre un PR
+# release/vX.Y.Z → main. Al mergearlo, release.yml publica la release.
+on:
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: "Solo calcular la versión y el changelog, sin abrir PR"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release-pr:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+
+      - name: Siguiente versión
+        id: version
+        run: |
+          VERSION=$(npx tsx scripts/release.ts next)
+          if [ -z "$VERSION" ]; then
+            echo "::notice::No hay commits feat/fix/perf ni cambios incompatibles desde el último tag; no hay release."
+            exit 0
+          fi
+          if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then
+            echo "::error::El tag v$VERSION ya existe."
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          npx tsx scripts/release.ts notes "$VERSION" > notes.md
+          {
+            echo "### Versión v$VERSION"
+            echo
+            cat notes.md
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Abrir PR de release
+        if: steps.version.outputs.version && !inputs.dry-run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          BRANCH="release/v$VERSION"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -C "$BRANCH"
+
+          npm version "$VERSION" --no-git-tag-version --allow-same-version
+          { cat notes.md; echo; [ -f CHANGELOG.md ] && sed '1{/^# Changelog$/d}' CHANGELOG.md; } > CHANGELOG.tmp
+          { echo "# Changelog"; echo; cat CHANGELOG.tmp; } > CHANGELOG.md
+          rm CHANGELOG.tmp
+
+          git add package.json package-lock.json CHANGELOG.md
+          git commit -m "chore(release): v$VERSION"
+          git push --force -u origin "$BRANCH"
+
+          if gh pr view "$BRANCH" --json state -q .state 2>/dev/null | grep -q OPEN; then
+            gh pr edit "$BRANCH" --body-file notes.md
+          else
+            gh pr create --base main --head "$BRANCH" \
+              --title "chore(release): v$VERSION" --body-file notes.md
+          fi

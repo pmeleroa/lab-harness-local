@@ -1,0 +1,40 @@
+$ jq -c 'select(.type == "meta") | {ts, model, contextWindow}' "$S"
+{"ts":"2026-11-30T16:11:17.727Z","model":"qwen2.5:7b","contextWindow":16384}
+{"ts":"2026-11-30T16:11:29.892Z","model":"qwen3:8b","contextWindow":16384}
+(salida: 0)
+
+$ jq -r 'select(.type == "approval" and .origin != "policy") | "\(.toolUseId)  " + ([.tool, .decision, .origin, .answer, .ruleSource, .rule, .feedback] | map(select(. != null)) | join("  "))' "$S"
+call_1c9li7an  mcp__github__issue_read  allow  user  once
+call_avkjsl2p  Edit  allow  user  once
+call_us6jx9bu  Edit  allow  user  once
+call_2wq6dm6k  Edit  allow  user  once
+call_1y5qqqw5  Write  allow  user  once
+call_290ee0km  Bash  allow  user  always  Bash(npm test *)
+(salida: 0)
+
+$ jq -c 'select(.type == "reasoning") | {turn, chars: (.text | length)}' "$S"
+{"turn":1,"chars":1483}
+{"turn":2,"chars":1724}
+{"turn":1,"chars":1702}
+{"turn":2,"chars":1093}
+{"turn":1,"chars":1107}
+{"turn":2,"chars":1980}
+{"turn":3,"chars":3611}
+{"turn":4,"chars":7192}
+{"turn":1,"chars":2030}
+{"turn":2,"chars":9457}
+{"turn":3,"chars":3514}
+{"turn":1,"chars":8168}
+{"turn":2,"chars":2125}
+{"turn":1,"chars":1591}
+{"turn":2,"chars":4142}
+{"turn":3,"chars":1394}
+{"turn":1,"chars":3514}
+{"turn":2,"chars":1836}
+{"turn":1,"chars":479}
+{"turn":2,"chars":1416}
+{"turn":1,"chars":1989}
+{"turn":1,"chars":1113}
+{"turn":2,"chars":825}
+(salida: 0)
+

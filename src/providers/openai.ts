@@ -1,7 +1,9 @@
+import { fromAnthropicModel } from "./anthropic.js";
 import type {
   Block,
   CanonicalRequest,
   Message,
+  ModelInfo,
   Provider,
   ProviderCapabilities,
   ProviderEvent,
@@ -15,15 +17,19 @@ import type {
  * (Ollama, vLLM, LiteLLM en modo OpenAI). Sin SDK: fetch + SSE.
  *
  * Lo que el formato canónico tiene y este protocolo no:
+ *  - thinking firmado: el razonamiento (`reasoning` o `reasoning_content`) llega como `thinking_delta`; el loop lo
+ *    guarda en el transcript, pero nunca vuelve al modelo;
  *  - cache_control: no se envía; los tokens cacheados se leen si el servidor los da;
  *  - is_error en tool_result: va como prefijo del contenido.
  */
+
+type ContentPart = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
 
 type ToolCall = { id: string; type: "function"; function: { name: string; arguments: string } };
 
 export type ChatMessage =
   | { role: "system"; content: string }
-  | { role: "user"; content: string }
+  | { role: "user"; content: string | ContentPart[] }
   | { role: "assistant"; content: string | null; tool_calls?: ToolCall[] }
   | { role: "tool"; tool_call_id: string; content: string };
 
@@ -60,15 +66,20 @@ export function toOpenAIParams(req: CanonicalRequest): ChatParams {
     }
 
     // Usuario: los tool_result van primero, como mensajes `tool` justo detrás del assistant que los pidió.
-    const parts: string[] = [];
+    const parts: ContentPart[] = [];
     for (const b of m.content) {
       if (b.type === "tool_result") {
         const content = b.is_error ? TOOL_ERROR_PREFIX + b.content : b.content;
         messages.push({ role: "tool", tool_call_id: b.tool_use_id, content });
-      } else if (b.type === "text") parts.push(b.text);
+      } else if (b.type === "text") parts.push({ type: "text", text: b.text });
+      else if (b.type === "image") parts.push({ type: "image_url", image_url: { url: `data:${b.mediaType};base64,${b.data}` } });
     }
     if (!parts.length) continue;
-    messages.push({ role: "user", content: parts.join("\n\n") });
+    const onlyText = parts.every((p) => p.type === "text");
+    messages.push({
+      role: "user",
+      content: onlyText ? parts.map((p) => (p as { text: string }).text).join("\n\n") : parts,
+    });
   }
 
   const params: ChatParams = {
@@ -129,7 +140,7 @@ interface ChunkToolCall {
 
 interface Chunk {
   choices?: {
-    delta?: { content?: string | null; tool_calls?: ChunkToolCall[] };
+    delta?: { content?: string | null; reasoning_content?: string | null; reasoning?: string | null; tool_calls?: ChunkToolCall[] };
     finish_reason?: string | null;
   }[];
   usage?: OpenAIUsage | null;
@@ -149,6 +160,9 @@ export class ChunkAccumulator {
     const choice = chunk.choices?.[0];
     if (!choice) return;
     const d = choice.delta ?? {};
+    // Ollama manda el razonamiento en `reasoning`; vLLM y otros, en `reasoning_content`.
+    const reasoning = d.reasoning_content ?? d.reasoning;
+    if (reasoning) yield { t: "thinking_delta", text: reasoning };
     if (d.content) {
       this.text += d.content;
       yield { t: "text_delta", text: d.content };
@@ -237,14 +251,15 @@ export class OpenAIProvider implements Provider {
     this.fetchImpl = opts.fetch ?? fetch;
     this.capabilities = {
       cache: false,
+      thinking: false,
       parallelTools: true,
       contextWindow: opts.contextWindow ?? DEFAULT_CONTEXT_WINDOW,
     };
   }
 
-  private headers(): Record<string, string> {
+  private headers(json = true): Record<string, string> {
     return {
-      "content-type": "application/json",
+      ...(json ? { "content-type": "application/json" } : {}),
       ...(this.opts.apiKey ? { authorization: `Bearer ${this.opts.apiKey}` } : {}),
       ...this.opts.headers,
     };
@@ -283,5 +298,13 @@ export class OpenAIProvider implements Provider {
     const acc = new ChunkAccumulator();
     for await (const chunk of sseData(res.body)) yield* acc.push(chunk);
     yield acc.end();
+  }
+
+  /** El catálogo del endpoint (`/models`). El de Ollama no trae la ventana de contexto. */
+  async listModels(signal?: AbortSignal): Promise<ModelInfo[]> {
+    const res = await this.request("/models", { headers: this.headers(false) }, signal);
+    const json = (await res.json()) as { data?: Record<string, unknown>[] };
+    // Mismo formato que devuelven LiteLLM y Ollama en /v1/models: se reutiliza el normalizador.
+    return (json.data ?? []).map(fromAnthropicModel);
   }
 }
