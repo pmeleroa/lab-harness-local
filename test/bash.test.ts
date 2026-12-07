@@ -195,7 +195,7 @@ describe("Bash en el bucle", () => {
     await h.agent.run("crea");
     const [res] = results(provider.requests[1]!);
     expect(res!.is_error).toBe(true);
-    expect(res!.content).toContain("The user denied this action");
+    expect(res!.content).toContain("no one is available to approve it");
     expect(existsSync(path.join(h.workspace, "creado.txt"))).toBe(false);
   });
 

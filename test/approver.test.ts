@@ -47,7 +47,7 @@ describe("approver", () => {
     await agent.run("cambia");
     expect(readFileSync(path.join(ws, "src/a.ts"), "utf8")).toBe("export const a = 1;\n");
     expect(events.some((e) => e.t === "permission_request")).toBe(true);
-    expect(toolResults(agent.messages)).toContain("No interactive user available");
+    expect(toolResults(agent.messages)).toContain("no one is available to approve it");
   });
 
   it("un «sí» ejecuta la herramienta", async () => {

@@ -15,6 +15,8 @@ export interface SubagentRun {
   peakContext: number;
   /** Tokens (estimados) de su informe: lo único que entra en el contexto del principal. */
   reportTokens: number;
+  /** Transcript del subagente, si la sesión se guarda en disco. */
+  transcript?: string;
 }
 
 /** Limita cuántos subagentes corren a la vez: el resto espera turno en orden de llegada. */

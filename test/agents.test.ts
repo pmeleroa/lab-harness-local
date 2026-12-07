@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -81,10 +81,38 @@ describe("loadAgents", () => {
     ]);
   });
 
-  it("solo busca en el proyecto: el lab no tiene capa de usuario", () => {
+  it("busca en la capa de usuario y en el proyecto, y en .claude/agents por compatibilidad", () => {
     const ws = tmp();
-    expect(agentRoots(ws)).toEqual([{ dir: path.join(ws, ".harness", "agents"), source: "proyecto" }]);
+    const home = os.homedir();
+    expect(agentRoots(ws)).toEqual([
+      { dir: path.join(home, ".claude", "agents"), source: "usuario" },
+      { dir: path.join(home, ".harness", "agents"), source: "usuario" },
+      { dir: path.join(ws, ".claude", "agents"), source: "proyecto" },
+      { dir: path.join(ws, ".harness", "agents"), source: "proyecto" },
+    ]);
     expect(loadAgents(ws, ["Read"]).agents.map((a) => a.name)).toEqual(BUILTIN_AGENTS.map((a) => a.name));
+  });
+
+  it("con el mismo nombre gana la raíz más específica: el proyecto sobre el usuario, y .harness sobre .claude", () => {
+    const ws = tmp();
+    const user = path.join(os.homedir(), ".harness", "agents");
+    const def = (dir: string, name: string, description: string) => {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(path.join(dir, `${name}.md`), `---\ndescription: ${description}\n---\nHaz ${name}.`);
+    };
+    try {
+      def(user, "revisor", "de usuario");
+      def(user, "solo-usuario", "solo en la capa de usuario");
+      def(path.join(ws, ".claude", "agents"), "revisor", "de .claude del proyecto");
+      def(path.join(ws, ".claude", "agents"), "docs", "de .claude");
+      def(path.join(ws, ".harness", "agents"), "docs", "de .harness");
+      const { agents } = loadAgents(ws, ["Read"]);
+      expect(agents.find((a) => a.name === "revisor")).toMatchObject({ description: "de .claude del proyecto", source: "proyecto" });
+      expect(agents.find((a) => a.name === "docs")).toMatchObject({ description: "de .harness", source: "proyecto" });
+      expect(agents.find((a) => a.name === "solo-usuario")).toMatchObject({ source: "usuario" });
+    } finally {
+      rmSync(user, { recursive: true, force: true });
+    }
   });
 
   it("toolsFor: el subconjunto pedido de lo disponible, en su orden, y nunca Agent", () => {

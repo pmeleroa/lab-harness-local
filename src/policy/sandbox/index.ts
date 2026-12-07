@@ -104,12 +104,13 @@ export function detectSandbox(choice: SandboxChoice = "auto"): DetectResult {
 }
 
 /**
- * Credenciales habituales que un comando nunca necesita leer, y los transcripts de las sesiones: guardan todo lo que
- * leyó el agente, también fuera del workspace, así que Bash y los servidores MCP no los ven.
+ * Credenciales habituales que un comando nunca necesita leer, y `~/.harness` entero: los transcripts guardan todo lo
+ * que leyó el agente, y los settings de usuario pueden abrir el sandbox o activar `bypass`. Bash, los hooks y los
+ * servidores MCP no ven nada de ahí.
  */
 export function defaultHiddenPaths(): string[] {
   const h = os.homedir();
-  return [".ssh", ".aws", ".gnupg", ".config/gcloud", ".azure", ".kube", ".docker/config.json", ".npmrc", ".netrc", ".harness/sessions"].map(
+  return [".ssh", ".aws", ".gnupg", ".config/gcloud", ".azure", ".kube", ".docker/config.json", ".npmrc", ".netrc", ".harness"].map(
     (p) => path.join(h, p),
   );
 }

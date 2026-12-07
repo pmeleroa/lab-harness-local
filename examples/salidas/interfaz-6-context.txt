@@ -1,0 +1,58 @@
+
+╰─ ✓ end_turn   ◆ qwen3:8b   ↻ 2 turnos   ◇ 1 tool   ◷ 12.4s   » 29 tok/s   ↑ 13k  ↓ 332
+   sesión c59cef40  ·  15 prompts  ·  ↑ 274k  ↓ 35k  ·  ctx ▕██████▌░░░░░░░░░▏ 6.6k/16k 40%
+
+❯ /context
+
+  ■ ■ ■ ■ ■ ■ ■ ■ ■ ■    Contexto  qwen3:8b
+  ■ ■ ■ ■ ■ ■ ■ ■ ■ ■    6.6k / 16k tokens · 40%
+  ■ ■ ■ ■ ■ ■ ■ ■ ■ ■    16 mensajes · medido en el último turno
+  ■ ■ ■ ■ ■ ■ ■ ■ ■ ■
+  · · · · · · · · · ·    ■ System prompt                173    1.1%
+  · · · · · · · · · ·    ■ Definiciones de tools       3.6k   22.2%
+  · · · · · · · · · ·    ■ Skills                       113    0.7%
+  · · · · · ▨ ▨ ▨ ▨ ▨    ■ Conversación                2.2k   13.2%
+  ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨    ■ Resultados de tools          512    3.1%
+  ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨    · Libre                       5.7k   34.7%
+                         ▨ Reserva para la respuesta   4.1k   25.0%
+
+  ■ Skills
+    └ Catálogo (1 skill)     113
+
+  ■ Definiciones de tools
+    └ Agent                   658
+    └ Grep                    498
+    └ Bash                    480
+    └ MCP github (1 tool)     427
+    └ Edit                    261
+    └ Read                    241
+    └ Skill                   230
+    └ Glob                    219
+    └ Write                   157
+    └ BashOutput              154
+    └ ListMcpResources        116
+    └ ReadMcpResource         103
+    └ KillShell                89
+
+  ■ Conversación
+    └ Prompts del usuario    1.4k
+    └ Respuestas              582
+    └ Llamadas a tools        141
+
+  ■ Resultados de tools, por tool
+    └ Edit     207
+    └ Bash     165
+    └ Read     140
+
+  ▸ Lo que más ocupa
+    1. prompt    msg   1  <background-notification task="shell·c70d40bf" …     699    4.3%
+    2. prompt    msg   1  <conversation_summary> The earlier conversation…     664    4.1%
+    3. respuesta msg   2  The test failures are due to the `shipping` fun…     207    1.3%
+    4. respuesta msg  12  Los tests ahora incluyen `quantity: 1` en ambos…     184    1.1%
+    5. resultado msg  15  Bash npm test                                        165    1.0%
+
+
+╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ ❯  escribe un mensaje · / comandos                                                               │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+ modelo qwen3:8b · modo default · ctx ▕████░░░░░░▏ 6.6k/16k 40% · sesión c59… Ctrl+C dos veces sale

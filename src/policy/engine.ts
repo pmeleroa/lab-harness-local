@@ -31,7 +31,7 @@ export interface Decision {
   ruleSource?: RuleSource;
 }
 
-/** Una regla y de dónde viene: `.harness/settings.json`, `--allow`/`--deny`, un «siempre» o el propio harness. */
+/** Una regla y de dónde viene: los settings de usuario o del proyecto, `--allow`/`--deny`, un «siempre» o el propio harness. */
 type SourcedRule = Rule & { source: RuleSource };
 
 const policy = (kind: Decision["kind"], reason: string): Decision => ({ kind, reason, origin: "policy" });
@@ -44,9 +44,12 @@ const byRule = (kind: Decision["kind"], r: SourcedRule, reason = `rule ${r.raw}`
   ruleSource: r.source,
 });
 
-/** Lo que el agente nunca escribe, en ningún modo: sus propios transcripts. */
-export const SESSIONS_RULE = "Edit(~/.harness/sessions/**)";
-export const SESSIONS_DENY_REASON = "session transcripts are read-only for the agent";
+/**
+ * Lo que el agente nunca escribe, en ningún modo: `~/.harness`. Ahí están sus transcripts y los settings de usuario,
+ * que pueden abrir el sandbox o activar `bypass`: si pudiera escribirlos, se daría permisos a sí mismo.
+ */
+export const HARNESS_HOME_RULE = "Edit(~/.harness/**)";
+export const HARNESS_HOME_DENY_REASON = "the harness's own files (~/.harness) are read-only for the agent";
 
 export interface RuleSet {
   allow: string[];
@@ -60,12 +63,20 @@ export interface PolicyConfig {
   /** Ruta real del workspace: el motor compara rutas ya resueltas con `realpath`. */
   workspace: string;
   mode: PermissionMode;
-  /** Reglas de `.harness/settings.json`. */
+  /** Reglas de `.harness/settings.json` (y `.harness/settings.local.json`). */
   rules: RuleSet;
+  /** Reglas de `~/.harness/settings.json`, la capa de usuario: van delante de las del proyecto. */
+  userRules?: Partial<RuleSet>;
   /** Reglas de `--allow` y `--deny`: van detrás de las de settings. */
   flagRules?: Partial<RuleSet>;
-  /** Ruta real de `~/.harness/sessions`: ninguna escritura del agente pasa ahí, ni en `bypass`. */
-  sessionsRoot?: string;
+  /** Ruta real de `~/.harness`: ninguna escritura del agente pasa ahí, ni en `bypass`. */
+  harnessHome?: string;
+  /** Directorios con lectura y escritura implícitas, además del workspace (`permissions.additionalDirectories`). */
+  additionalDirs?: string[];
+  /** Directorios con lectura implícita pero sin escritura: las raíces de las skills. */
+  readDirs?: string[];
+  /** Tools MCP que el usuario declara de solo lectura (mismo formato que las reglas): las únicas permitidas en `plan`. */
+  mcpReadOnly?: string[];
 }
 
 export const emptyRules = (): RuleSet => ({ allow: [], ask: [], deny: [] });
@@ -102,20 +113,33 @@ const FIND_EXEC_FLAGS = new Set(["-exec", "-execdir", "-ok", "-okdir", "-delete"
 export class PolicyEngine {
   private rules: Record<RuleList, SourcedRule[]>;
   private sessionRules: Record<RuleList, SourcedRule[]> = { allow: [], ask: [], deny: [] };
+  private mcpReadOnly: Rule[];
 
   constructor(
     private cfg: PolicyConfig,
     private bash: BashParser,
   ) {
     const load = (list: RuleList): SourcedRule[] => [
+      ...(cfg.userRules?.[list] ?? []).map((raw) => ({ ...parseRule(raw), source: "user" as const })),
       ...cfg.rules[list].map((raw) => ({ ...parseRule(raw), source: "settings" as const })),
       ...(cfg.flagRules?.[list] ?? []).map((raw) => ({ ...parseRule(raw), source: "flag" as const })),
     ];
     this.rules = { allow: load("allow"), ask: load("ask"), deny: load("deny") };
+    this.mcpReadOnly = (cfg.mcpReadOnly ?? []).map(parseRule);
   }
 
   get mode(): PermissionMode {
     return this.cfg.mode;
+  }
+
+  /** `/mode` en la interfaz: cambia el modo desde la siguiente llamada. */
+  setMode(mode: PermissionMode): void {
+    this.cfg.mode = mode;
+  }
+
+  /** Si una tool MCP está en `mcp.readOnly` (las únicas que puede usar un agente en modo plan). */
+  isMcpReadOnly(toolName: string, server: string): boolean {
+    return this.mcpReadOnly.some((r) => !r.specifier && matchMcpRule(r.tool, toolName, server));
   }
 
   /**
@@ -125,6 +149,7 @@ export class PolicyEngine {
   derive(mode?: PermissionMode): PolicyEngine {
     const child = new PolicyEngine({ ...this.cfg, mode: narrowMode(this.cfg.mode, mode) }, this.bash);
     child.rules = this.rules;
+    child.mcpReadOnly = this.mcpReadOnly;
     child.sessionRules = { allow: [...this.sessionRules.allow], ask: [...this.sessionRules.ask], deny: [...this.sessionRules.deny] };
     return child;
   }
@@ -172,12 +197,12 @@ export class PolicyEngine {
   /**
    * Si una búsqueda (Glob, Grep) autorizada sobre `root` debe omitir este fichero: lo deniega una regla de lectura,
    * o lo marca una regla `ask` que no es la que ya se preguntó para la raíz. Solo cuentan las reglas con ruta.
-   * Los transcripts también se omiten cuando la raíz autorizada los contiene (un workspace que es el home), salvo
-   * que la búsqueda ya parta de dentro de `~/.harness/sessions`: ahí se preguntó por ellos.
+   * Lo de `~/.harness` también se omite cuando la raíz autorizada lo contiene (un workspace que es el home), salvo
+   * que la búsqueda ya parta de dentro de `~/.harness`: ahí se preguntó por ello.
    */
   hidesFromSearch(toolName: string, absPath: string, root: string): boolean {
-    const sessions = this.cfg.sessionsRoot;
-    if (sessions && isInside(sessions, absPath) && !isInside(sessions, root)) return true;
+    const home = this.cfg.harnessHome;
+    if (home && isInside(home, absPath) && !isInside(home, root)) return true;
     const tools = new Set([toolName, "Read"]);
     const hit = (list: RuleList, p: string) =>
       [...this.sessionRules[list], ...this.rules[list]].some(
@@ -207,6 +232,8 @@ export class PolicyEngine {
 
   private evaluateRaw(call: ToolUseBlock, target: PermissionTarget): Decision {
     switch (target.kind) {
+      case "none":
+        return this.byRules((r) => r.tool === call.name && !r.specifier) ?? policy("ask", `${call.name} requires approval`);
       case "path":
         return this.evaluatePath(call.name, target.path, target.access);
       case "command":
@@ -222,20 +249,34 @@ export class PolicyEngine {
         return this.byRules((r) => r.tool === call.name && !r.specifier) ?? policy("allow", "own background task");
       case "mcp":
         return this.evaluateMcp(call.name, target.server);
+      case "internal":
+        // Tools del propio harness sin efectos fuera de él (ToolSearch).
+        return this.byRules((r) => r.tool === call.name && !r.specifier) ?? policy("allow", "internal tool");
+      case "mcpResource": {
+        // Listar o leer resources MCP son datos: se permiten (también en plan) salvo regla de la tool o del servidor.
+        const server = target.server ? `mcp__${target.server}` : null;
+        return (
+          this.byRules((r) => r.tool === call.name && !r.specifier) ??
+          (server ? this.byRules((r) => r.tool === server && !r.specifier) : null) ??
+          policy("allow", "read MCP resources")
+        );
+      }
     }
   }
 
   /**
-   * Por defecto preguntan. Lo que declare el servidor (readOnlyHint) no cuenta. Un deny gana siempre. En `plan` no
-   * pasa ninguna, y ni una regla allow las abre: el lab no tiene la lista de tools de solo lectura de `harness`
-   * (`mcp.readOnly`, de los settings de usuario), así que se comporta como `harness` con esa lista vacía.
+   * Por defecto preguntan. En `plan` solo pasan las de `mcp.readOnly` (settings de usuario o local), y ni una regla
+   * allow las abre: lo que declare el servidor (readOnlyHint) no cuenta. Un deny gana siempre.
    */
   private evaluateMcp(toolName: string, server: string): Decision {
     const hit = (r: Rule) => !r.specifier && matchMcpRule(r.tool, toolName, server);
     const all = (list: RuleList) => [...this.sessionRules[list], ...this.rules[list]];
     const deny = all("deny").find(hit);
     if (deny) return byRule("deny", deny);
-    if (this.cfg.mode === "plan") return byMode("deny", `plan mode: ${toolName} is not marked read-only`);
+    if (this.cfg.mode === "plan") {
+      const ro = this.mcpReadOnly.find(hit);
+      return ro ? byMode("allow", `plan mode: read-only MCP tool (${ro.raw})`) : byMode("deny", `plan mode: ${toolName} is not marked read-only (mcp.readOnly)`);
+    }
     const ask = all("ask").find(hit);
     if (ask) return byRule("ask", ask);
     const allow = all("allow").find(hit);
@@ -244,21 +285,23 @@ export class PolicyEngine {
   }
 
   private evaluatePath(toolName: string, absPath: string, access: "read" | "write"): Decision {
-    // Los transcripts: antes que cualquier regla allow, y un deny que ni `bypass` toca. Leerlos no se prohíbe: están
-    // fuera del workspace, así que preguntan (y en `plan`, se deniegan).
-    const root = this.cfg.sessionsRoot;
-    if (access === "write" && root && isInside(root, absPath))
-      return byRule("deny", { raw: SESSIONS_RULE, tool: "Edit", source: "builtin" }, SESSIONS_DENY_REASON);
+    // `~/.harness`: antes que cualquier regla allow, y un deny que ni `bypass` toca. Leerlo no se prohíbe: está fuera
+    // del workspace, así que pregunta (y en `plan`, se deniega).
+    const home = this.cfg.harnessHome;
+    if (access === "write" && home && isInside(home, absPath))
+      return byRule("deny", { raw: HARNESS_HOME_RULE, tool: "Edit", source: "builtin" }, HARNESS_HOME_DENY_REASON);
     // `Edit(...)` cubre también `Write`; `Read(...)` cubre Glob y Grep.
     const ruleTools = access === "write" ? new Set([toolName, "Edit"]) : new Set([toolName, "Read"]);
     const ruled = this.byRules((r) => ruleTools.has(r.tool) && (!r.specifier || matchPath(r.specifier, absPath, this.cfg.workspace)));
     if (ruled) return ruled;
 
-    const inside = isInside(this.cfg.workspace, absPath);
+    const inside = [this.cfg.workspace, ...(this.cfg.additionalDirs ?? [])].some((d) => isInside(d, absPath));
     if (access === "read") {
-      // Si el workspace contiene `~/.harness/sessions` (p. ej. es el home), leer un transcript sigue preguntando: son
-      // conversaciones de otros workspaces. Una regla allow explícita (arriba) sí lo abre.
-      if (inside && root && isInside(root, absPath)) return policy("ask", `read session transcript: ${absPath}`);
+      // Las skills (también las de usuario, en `~/.harness/skills`) son instrucciones para el modelo: se leen sin preguntar.
+      if ((this.cfg.readDirs ?? []).some((d) => isInside(d, absPath))) return policy("allow", "read skill files");
+      // Si el workspace contiene `~/.harness` (p. ej. es el home), leer ahí sigue preguntando: son conversaciones de
+      // otros workspaces, settings y credenciales de MCP. Una regla allow explícita (arriba) sí lo abre.
+      if (inside && home && isInside(home, absPath)) return policy("ask", `read harness file: ${absPath}`);
       return inside ? policy("allow", "read inside workspace") : policy("ask", `read outside workspace: ${absPath}`);
     }
     if (!inside) return policy("ask", `write outside workspace: ${absPath}`);

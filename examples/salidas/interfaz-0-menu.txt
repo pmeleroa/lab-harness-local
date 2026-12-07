@@ -1,0 +1,44 @@
+
+ ██╗  ██╗ █████╗ ██████╗ ███╗   ██╗███████╗███████╗███████╗    ██╗      █████╗ ██████╗
+ ██║  ██║██╔══██╗██╔══██╗████╗  ██║██╔════╝██╔════╝██╔════╝    ██║     ██╔══██╗██╔══██╗
+ ███████║███████║██████╔╝██╔██╗ ██║█████╗  ███████╗███████╗    ██║     ███████║██████╔╝
+ ██╔══██║██╔══██║██╔══██╗██║╚██╗██║██╔══╝  ╚════██║╚════██║    ██║     ██╔══██║██╔══██╗
+ ██║  ██║██║  ██║██║  ██║██║ ╚████║███████╗███████║███████║    ███████╗██║  ██║██████╔╝
+ ╚═╝  ╚═╝╚═╝  ╚═╝╚═╝  ╚═╝╚═╝  ╚═══╝╚══════╝╚══════╝╚══════╝    ╚══════╝╚═╝  ╚═╝╚═════╝
+ agente de código en terminal · v1.0.0
+
+workspace: /home/lector/tienda-demo
+sesión: c59cef40-5037-4e57-bd78-b4416527a825
+modelo: qwen2.5:7b
+modo: default
+sandbox: bwrap
+skills: convencion-commits
+subagentes: explore, general
+hooks (dentro del sandbox):
+  PreToolUse(Bash): node .harness/hooks/check-commit.mjs
+mcp: github (/home/lector/.local/bin/github-mcp-server stdio --tools=issue_read --read-only) 1
+tools, sandbox bwrap
+endpoint: http://host.docker.internal:11435/v1
+Ctrl+C interrumpe la tarea en curso; dos veces, sale. Escribe / para ver los comandos.
+
+
+╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ ❯ /                                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+  /mode <default|acceptEdits|plan|bypass>                    muestra o cambia el modo de permisos
+  /model [id]                                                cambia de modelo (sin id, elige de la…
+  /models [filtro] [--all]                                   lista los modelos del endpoint
+  /context                                                   qué ocupa el contexto actual y cuánto
+  /skills                                                    lista las skills disponibles
+  /agents                                                    tipos de subagente y los que han corr…
+  /tasks                                                     tareas en segundo plano de esta sesión
+  /mcp [servidor] | reconnect <servidor> | login <servidor>  servidores MCP y su estado; con nombr…
+  /stop <id>                                                 para una tarea en segundo plano (el m…
+  /sessions                                                  lista las sesiones de este workspace
+  /resume <id>                                               continúa otra sesión (busca por id o …
+  /fork [n]                                                  sigue en una copia de la sesión (sin …
+  /compact [instrucciones]                                   resume la conversación para liberar c…
+  /clear                                                     vacía el contexto y empieza una conve…
+  /exit                                                      sale del harness
+  /convencion-commits [args]                                 skill · Convención de los mensajes de…
+ modelo qwen2.5:7b · modo default · ctx ▕██░░░░░░░░▏ 3.2k/16k 20% · sesión c… Ctrl+C dos veces sale

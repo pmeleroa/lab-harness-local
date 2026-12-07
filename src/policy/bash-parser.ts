@@ -64,9 +64,12 @@ export class BashParser {
   private constructor(private parser: Parser) {}
 
   static async create(): Promise<BashParser> {
+    // En el binario de bun los .wasm van embebidos y no hay node_modules:
+    // scripts/bun-entry.ts deja aquí sus rutas antes de arrancar la CLI.
+    const embedded = (globalThis as { __HARNESS_WASM__?: { runtime: string; bash: string } }).__HARNESS_WASM__;
     const require = createRequire(import.meta.url);
-    await Parser.init();
-    const lang = await Language.load(require.resolve("tree-sitter-bash/tree-sitter-bash.wasm"));
+    await Parser.init(embedded ? { locateFile: () => embedded.runtime } : undefined);
+    const lang = await Language.load(embedded?.bash ?? require.resolve("tree-sitter-bash/tree-sitter-bash.wasm"));
     const parser = new Parser();
     parser.setLanguage(lang);
     return new BashParser(parser);

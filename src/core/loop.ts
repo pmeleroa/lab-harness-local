@@ -34,9 +34,13 @@ import type { AgentEvent, AgentRef, AgentState, EventBus, RunEndReason } from ".
 export interface AgentConfig {
   model: string;
   maxTokens: number;
+  /** Razonamiento extendido para los proveedores que lo piden (`--thinking`). Los modelos que razonan solos no lo necesitan. */
+  thinking?: { type: "adaptive" } | { type: "budget"; budgetTokens: number };
   /** Límites por run(). Son el cinturón de seguridad contra loops infinitos y facturas. */
   maxTurns: number;
   maxToolCalls: number;
+  /** Tiempo máximo de un run, en ms (las evals lo usan). Sin él, no hay límite de tiempo. */
+  deadlineMs?: number;
   /** Misma llamada fallando N veces seguidas => el modelo está atascado. */
   maxRepeatedFailures: number;
   /** Ventana de contexto del modelo. Sin ella, la que declara el provider. */
@@ -57,7 +61,9 @@ export const defaultAgentConfig = (model: string): AgentConfig => ({
 export type ApprovalAnswer =
   | { kind: "allow_once" }
   | { kind: "allow_always"; rule: string }
-  | { kind: "deny"; feedback?: string };
+  | { kind: "deny"; feedback?: string }
+  /** No hay nadie para contestar (sin terminal): se deniega, pero no lo decidió el usuario. */
+  | { kind: "unattended" };
 
 export interface ApprovalRequest {
   call: ToolUseBlock;
@@ -69,8 +75,16 @@ export interface ApprovalRequest {
 
 export type Approver = (req: ApprovalRequest) => Promise<ApprovalAnswer>;
 
-/** Sin terminal (CI, `< /dev/null`): todo lo que requiera confirmación se deniega. Fallar cerrado. */
-export const denyAllApprover: Approver = async () => ({ kind: "deny", feedback: "No interactive user available." });
+/**
+ * Sin terminal (un script, `< /dev/null`): todo lo que requiera confirmación se deniega. Fallar cerrado. No es un «no»
+ * del usuario: el registro `approval` lo apunta como `unattended` y el modelo sabe que no hay nadie a quien preguntar.
+ */
+export const denyAllApprover: Approver = async () => ({ kind: "unattended" });
+
+/** Lo que recibe el modelo cuando nadie puede contestar a una pregunta de permiso. */
+export const UNATTENDED_DENIAL =
+  "Permission denied: this action needs approval and no one is available to approve it (the harness is running without a terminal). " +
+  "Do not retry it with another tool. Finish what you can without it, and in your final answer say what needed permission.";
 
 /**
  * Un solo prompt de permiso a la vez, aunque las herramientas de lectura (o varios subagentes) corran en paralelo.
@@ -102,8 +116,10 @@ export interface AgentDeps {
   approvalLock?: ApprovalLock;
   /** Identidad del agente si es un subagente (va en las peticiones de permiso). */
   ref?: AgentRef;
-  /** Transcript: cada mensaje, uso, compactación y decisión de permisos, en el orden en que pasan. */
+  /** Transcript: cada mensaje, uso, compactación, razonamiento y decisión de permisos, en el orden en que pasan. */
   session: SessionStore;
+  /** Sustituye permisos y ejecución de las tools: el replay devuelve los resultados grabados. */
+  toolExecutor?: (call: ToolUseBlock) => Promise<ToolResultBlock>;
 }
 
 export interface RunResult {
@@ -170,6 +186,28 @@ export class Agent {
     return this.cfg.contextWindow ?? this.deps.provider.capabilities.contextWindow;
   }
 
+  /** La ventana desde la siguiente petición (`/model` sin ventana fijada vuelve a la del adaptador). */
+  setContextWindow(w: number): void {
+    this.cfg = { ...this.cfg, contextWindow: w };
+    this.measured = null;
+    this.lastSample = null;
+  }
+
+  /** Cambia de modelo para las peticiones siguientes. Solo parado: a mitad de un run() mezclaría dos modelos. */
+  setModel(model: string, system?: SystemPart[]): void {
+    if (this._state !== "idle" && this._state !== "done" && this._state !== "aborted" && this._state !== "error")
+      throw new Error(`Cannot change the model while the agent is ${this._state}.`);
+    this.cfg = { ...this.cfg, model };
+    if (system) this.deps = { ...this.deps, system };
+    // Lo medido con otro modelo (otro tokenizador) no calibra al nuevo.
+    this.measured = null;
+    this.lastSample = null;
+  }
+
+  get model(): string {
+    return this.cfg.model;
+  }
+
   /** Lo que ocuparía ahora la petición: el último uso real más la estimación de lo añadido desde entonces. */
   contextTokens(): number {
     const estimate = estimateRequest(this.buildRequest());
@@ -195,6 +233,7 @@ export class Agent {
     const content: Block[] = typeof prompt === "string" ? [{ type: "text", text: prompt }] : prompt;
     this.pushUser(content);
 
+    const startedAt = Date.now();
     const failures = new Map<string, number>();
     let usage = emptyUsage();
     let toolCalls = 0;
@@ -210,6 +249,7 @@ export class Agent {
 
     for (let turn = 1; turn <= this.cfg.maxTurns; turn++) {
       if (signal.aborted) return end("aborted", turn - 1);
+      if (this.cfg.deadlineMs && Date.now() - startedAt > this.cfg.deadlineMs) return end("deadline", turn - 1);
 
       // 1. Modelo, con los avisos de tareas en segundo plano entregados
       this.deliverNotifications();
@@ -219,7 +259,7 @@ export class Agent {
       let turnUsage: Usage;
       try {
         usage = addUsage(usage, await this.manageContext(signal));
-        const res = await this.callModel(signal);
+        const res = await this.callModel(signal, turn);
         assistant = res.message;
         stopReason = res.stopReason;
         turnUsage = res.usage;
@@ -299,15 +339,22 @@ export class Agent {
       tools: this.deps.registry.specs(),
       messages: this.clearing.view(this.messages),
       maxTokens: this.reserve,
+      ...(this.cfg.thinking ? { thinking: this.cfg.thinking } : {}),
     };
   }
 
-  private async callModel(signal: AbortSignal) {
+  private async callModel(signal: AbortSignal, turn: number) {
     const req = this.buildRequest();
     const estimate = estimateRequest(req);
+    // El razonamiento se enseña mientras llega y se guarda al acabar el turno, en un registro que retomar no lee.
+    let reasoning = "";
     for await (const ev of this.deps.provider.stream(req, signal)) {
       if (ev.t === "text_delta") this.emit({ t: "text_delta", text: ev.text });
-      else if (ev.t === "message_end") {
+      else if (ev.t === "thinking_delta") {
+        reasoning += ev.text;
+        this.emit({ t: "thinking_delta", text: ev.text });
+      } else if (ev.t === "message_end") {
+        if (reasoning) this.deps.session.append({ type: "reasoning", ts: now(), turn, text: reasoning });
         const u = ev.usage;
         const tokens = u.inputTokens + u.cacheReadTokens + u.cacheWriteTokens;
         // Un dato de una petición recortada no calibra: haría creer que hay sitio.
@@ -361,17 +408,19 @@ export class Agent {
    * Sustituye la conversación por un resumen escrito por el modelo. Un último prompt del usuario sin
    * tool_results se conserva literal detrás del resumen. Devuelve el consumo, o null si no había nada que compactar.
    */
-  async compact(signal: AbortSignal = new AbortController().signal): Promise<Usage | null> {
+  async compact(signal: AbortSignal = new AbortController().signal, instructions?: string): Promise<Usage | null> {
     const last = this.messages.at(-1);
     const keep = last?.role === "user" && !last.content.some((b) => b.type === "tool_result") ? last : null;
     const history = this.clearing.view(keep ? this.messages.slice(0, -1) : this.messages);
     if (history.length === 0) return null;
 
+    // `/compact <instrucciones>`: lo que el usuario quiere que el resumen conserve.
+    const ask = `${COMPACT_PROMPT}${instructions ? `\n\nAlso: ${instructions}` : ""}`;
     const tail = history.at(-1)!;
     const messages: Message[] =
       tail.role === "user"
-        ? [...history.slice(0, -1), { role: "user", content: [...tail.content, { type: "text", text: COMPACT_PROMPT }] }]
-        : [...history, { role: "user", content: [{ type: "text", text: COMPACT_PROMPT }] }];
+        ? [...history.slice(0, -1), { role: "user", content: [...tail.content, { type: "text", text: ask }] }]
+        : [...history, { role: "user", content: [{ type: "text", text: ask }] }];
 
     const before = this.contextTokens();
     const req = { ...this.buildRequest(), messages };
@@ -463,6 +512,14 @@ export class Agent {
 
     if (signal.aborted) return result(INTERRUPTED, true);
 
+    // Replay: ni permisos ni ejecución, el resultado grabado.
+    if (this.deps.toolExecutor) {
+      this.emit({ t: "tool_start", call });
+      const out = await this.deps.toolExecutor(call);
+      this.emit({ t: "tool_end", call, result: out, durationMs: 0 });
+      return out;
+    }
+
     // Un input inválido o una herramienta desconocida no rompen el run: vuelven al modelo como error.
     const parsed = this.deps.registry.parse(call.name, call.input);
     if (!parsed.ok) return result(parsed.error, true);
@@ -488,7 +545,7 @@ export class Agent {
     // Permisos: el motor decide sobre la ruta real; `ask` pasa por el approver.
     const target = tool.permissionTarget(input, { workspace: this.deps.workspace });
     const decision = this.deps.policy.evaluate(call, target);
-    let source: "policy" | "user" = "policy";
+    let source: "policy" | "user" | "unattended" = "policy";
     let allowed = decision.kind === "allow";
     let denyMessage = `Permission denied: ${decision.reason}.`;
     if (decision.kind === "ask") {
@@ -498,6 +555,7 @@ export class Agent {
         // decide el usuario, sino la regla que creó.
         const again = this.deps.policy.evaluate(call, target);
         if (again.kind !== "ask") return { by: "policy", decision: again };
+        this.setState("awaiting_permission");
         this.emit({ t: "permission_request", call, reason: decision.reason });
         const answer = await this.deps.approver({
           call,
@@ -507,12 +565,19 @@ export class Agent {
         });
         return { by: "user", answer };
       });
+      if (this._state === "awaiting_permission") this.setState("executing_tools");
       if (signal.aborted) return result(INTERRUPTED, true);
       if (settled.by === "policy") {
         const again = settled.decision;
         allowed = again.kind === "allow";
         if (!allowed) denyMessage = `Permission denied: ${again.reason}.`;
         this.recordApproval(call, fromDecision(again));
+      } else if (settled.answer.kind === "unattended") {
+        // Nadie contestó: se deniega sin atribuírselo al usuario, y el modelo sabe que no hay a quién preguntar.
+        source = "unattended";
+        allowed = false;
+        denyMessage = UNATTENDED_DENIAL;
+        this.recordApproval(call, { decision: "deny", origin: "unattended", reason: decision.reason });
       } else {
         const { answer } = settled;
         source = "user";

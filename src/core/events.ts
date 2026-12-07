@@ -1,7 +1,7 @@
 import type { ToolResultBlock, ToolUseBlock, Usage } from "../providers/canonical.js";
 import type { TaskKind, TaskStatus } from "./background.js";
 
-export type AgentState = "idle" | "awaiting_model" | "executing_tools" | "done" | "aborted" | "error";
+export type AgentState = "idle" | "awaiting_model" | "executing_tools" | "awaiting_permission" | "done" | "aborted" | "error";
 
 /** Quién emite un evento cuando no es el agente principal: un subagente lanzado con la tool Agent. */
 export interface AgentRef {
@@ -26,11 +26,16 @@ export type AgentEvent = AgentEventBody & { agent?: AgentRef };
 export type AgentEventBody =
   | { t: "state"; state: AgentState }
   | { t: "text_delta"; text: string }
+  /** Razonamiento del modelo mientras llega. Lo pinta la interfaz y se guarda en el transcript, pero no se reenvía. */
+  | { t: "thinking_delta"; text: string }
   | { t: "tool_start"; call: ToolUseBlock }
   /** El motor decidió `ask` y se le pregunta al usuario. */
   | { t: "permission_request"; call: ToolUseBlock; reason: string }
-  /** Resultado final de los permisos para esta llamada; `source` dice quién decidió. */
-  | { t: "permission_decision"; call: ToolUseBlock; decision: "allow" | "deny"; source: "policy" | "user"; reason: string }
+  /**
+   * Resultado final de los permisos para esta llamada; `source` dice quién decidió. `unattended`: el motor preguntó y
+   * no había nadie para contestar (sin terminal), así que se denegó.
+   */
+  | { t: "permission_decision"; call: ToolUseBlock; decision: "allow" | "deny"; source: "policy" | "user" | "unattended"; reason: string }
   | { t: "tool_end"; call: ToolUseBlock; result: ToolResultBlock; durationMs: number }
   /** Un hook PreToolUse bloqueó la llamada: no se pidió permiso ni se ejecutó. `message` es lo que recibe el modelo. */
   | { t: "hook_blocked"; call: ToolUseBlock; message: string }
@@ -68,6 +73,8 @@ export type RunEndReason =
   /** Se agotaron los turnos del run. */
   | "max_turns"
   | "max_tool_calls"
+  /** Se agotó el tiempo del run (`deadlineMs`). */
+  | "deadline"
   /** La misma llamada falló N veces seguidas: el modelo está atascado. */
   | "repeated_failure"
   /** El servidor recortó la conversación y respondió con normalidad: lo respondido no parte de la tarea. */

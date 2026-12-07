@@ -1,8 +1,8 @@
 {
   "name": "lab-harness-local",
   "private": true,
-  "version": "0.7.0",
-  "description": "Un harness para agentes de código en terminal, construido parte a parte: bucle, contrato de inferencia, contexto, herramientas con permisos, comandos en un sandbox, extensiones (skills, hooks y MCP), subagentes y sesiones",
+  "version": "1.0.0",
+  "description": "Un agente de código en terminal, construido parte a parte: bucle, contrato de inferencia, contexto, herramientas con permisos, sandbox, extensiones (skills, hooks y MCP), subagentes, sesiones y una interfaz de terminal",
   "type": "module",
   "license": "MIT",
   "engines": {
@@ -11,18 +11,30 @@
   "scripts": {
     "dev": "tsx src/cli.ts",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "evals": "tsx evals/run.ts",
+    "build": "tsc -p tsconfig.build.json",
+    "build:bin": "bun scripts/build-binary.ts",
+    "release:next": "tsx scripts/release.ts next"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.14.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "ink": "^8.0.0",
+    "react": "^19.3.1",
     "tree-sitter-bash": "^0.25.1",
     "web-tree-sitter": "^0.27.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^26.6.5",
+    "@types/react": "^19.3.3",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vitest": "^5.0.5"
-  }
+  },
+  "bin": {
+    "harness": "dist/cli.js"
+  },
+  "main": "dist/index.js"
 }

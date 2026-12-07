@@ -9,7 +9,7 @@ export type Script = (req: CanonicalRequest, turn: number) => { content: Block[]
  */
 export class FakeProvider implements Provider {
   readonly id = "fake";
-  readonly capabilities = { cache: false, parallelTools: true, contextWindow: 100_000 };
+  readonly capabilities = { cache: false, thinking: false, parallelTools: true, contextWindow: 100_000 };
   readonly requests: CanonicalRequest[] = [];
   private turn = 0;
 
